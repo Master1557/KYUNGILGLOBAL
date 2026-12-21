@@ -1628,9 +1628,10 @@
     } catch (err) { if (box) { box.disabled = false; box.checked = false; } toast('확인 실패: ' + (err.code === 'invalid_argument' ? '수정 권한이 없습니다' : (err.message || ''))); }
   }
   // 확인된 접수 → 로그 파일 N열에 '확인' 표시 (Apps Script는 N열이 채워진 줄만 디스코드로 보냄)
-  let cfRunning = false;
+  let cfRunning = false, cfAgain = false;
   async function syncConfirmToLog() {
-    if (cfRunning || !S.mcp || !S.itemsLoaded) return;
+    if (!S.mcp || !S.itemsLoaded) return;
+    if (cfRunning) { cfAgain = true; return; } // 진행 중이면 끝난 뒤 한 번 더 (20초 기다리지 않게)
     cfRunning = true;
     try {
       const res = await S.mcp.callTool(SHEETS, 'get_values', { spreadsheetId: KIOSK_LOG_SHEET_ID, range: "'키오스크접수'!G1:N5000" });
@@ -1647,8 +1648,9 @@
       }
       if (!changed) return;
       await S.mcp.callTool(SHEETS, 'update_values', { spreadsheetId: KIOSK_LOG_SHEET_ID, range: `'키오스크접수'!N1:N${out.length}`, values: out });
+      flushNotify(); // 1분 트리거를 기다리지 않고 바로 디스코드 발송
     } catch (e) { console.warn('접수 확인 기록 실패', e && e.code); }
-    finally { cfRunning = false; }
+    finally { cfRunning = false; if (cfAgain) { cfAgain = false; setTimeout(syncConfirmToLog, 300); } }
   }
   setInterval(() => { if (isDesk()) syncConfirmToLog(); }, 20000);
   $('table-body').addEventListener('change', async (e) => {
@@ -1663,6 +1665,14 @@
   const KIOSK_LOG_RANGE = "'키오스크접수'!A1";
   // 접수 로그는 업무 시트가 아닌 별도 파일에 기록 ('경일 키오스크 접수 로그 (삭제 금지)')
   const KIOSK_LOG_SHEET_ID = '1osFkMvwEnFXhb1jD6pSqPgSW3TnNGr1mWPl97MFKqs8';
+  // '경일 키오스크 접수 알림' 웹앱의 ?p=flush → 알림 스크립트를 지금 바로 한 번 돌림 (같은 잠금·발송표시를 써서 중복 없음).
+  // 실패해도 기존 1분 트리거가 그대로 보내므로 아무 영향 없음.
+  const NOTIFY_FLUSH_URL = 'https://script.google.com/macros/s/AKfycbyNt6ThsXwYJQiwrnuYz90kWy59fe1ZmJxqtQcHX3fPdc6gGyjPfaMG3Fq8OD-LiAy9/exec?p=flush';
+  let flushTimer = null;
+  function flushNotify() {
+    clearTimeout(flushTimer); // 잇달아 부르면 한 번으로 합침
+    flushTimer = setTimeout(() => { try { fetch(NOTIFY_FLUSH_URL + '&t=' + Date.now(), { mode: 'no-cors', cache: 'no-store' }).catch(() => {}); } catch (e) {} }, 400);
+  }
   function nowFull() {
     const d = new Date(Date.now() + 9 * 3600 * 1000);
     const p2 = (n) => String(n).padStart(2, '0');
@@ -1995,6 +2005,7 @@
       archiveItem(ref.id, item);
       appendKioskLog([nowFull(), workType, clientName, carNumber, phoneNumber, quantity, ref.id, ''])
         .then(() => S.db.doc('dashboard_items/' + ref.id).update({ logged: true }).catch(() => {}))
+        .then(() => syncConfirmToLog()) // 사무실 접수는 확인 단계가 없으니 바로 '확인' 표시 → 즉시 발송
         .catch(er => console.warn('오퍼 접수 알림 기록 실패 → 사무실 PC가 대신 기록', er && er.code));
       $('op-done').textContent = `✔ 접수 완료 — ${clientName} / ${carNumber} / 수량 ${quantity}${m.matched ? '' : ' (예정표에 없는 화주)'}`;
       $('op-done').classList.remove('hidden');
@@ -3816,7 +3827,7 @@
         } catch (e) { console.warn('사진 알림 기록 실패', e && e.code); }
       }
     } catch (e) { console.warn('사진 알림 처리 실패', e && e.code); }
-    finally { notifyRunning = false; if (notifyJobs.length) setTimeout(runPhotoNotify, 5000); }
+    finally { notifyRunning = false; flushNotify(); if (notifyJobs.length) setTimeout(runPhotoNotify, 5000); }
   }
   function backupStatus(t) { const el = $('backup-status'); if (el) el.textContent = t || ''; }
   const asObj = (p) => { if (typeof p === 'string') { try { return JSON.parse(p); } catch (e) { return {}; } } return (p && (p.content || p)) || {}; };
