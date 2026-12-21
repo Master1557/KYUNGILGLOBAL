@@ -576,6 +576,389 @@
 
 <div id="toast" class="fixed left-1/2 -translate-x-1/2 z-[70] bg-slate-900 text-white text-sm font-bold px-4 py-3 rounded-xl shadow-xl max-w-[90vw]" style="bottom: calc(20px + env(safe-area-inset-bottom, 0px))" hidden></div>
 
+<!-- ===== GitHub 버전: Claude 기능 대신 구글 앱스크립트 서버를 씀 (로그인·데이터·사진·시트) ===== -->
+<style>
+#kg-login{position:fixed;inset:0;z-index:9999;background:#0b2a55;display:flex;align-items:center;justify-content:center;padding:16px;font-family:'IBM Plex Sans KR','Malgun Gothic',sans-serif}
+#kg-login .box{background:#fff;border-radius:18px;width:100%;max-width:380px;padding:26px 22px;box-shadow:0 20px 50px rgba(0,0,0,.3)}
+#kg-login h1{margin:0 0 4px;font-size:22px;font-weight:800;color:#0b2a55}
+#kg-login .sub{margin:0 0 18px;color:#64748b;font-size:13px}
+#kg-login .tabs{display:flex;gap:6px;margin-bottom:14px}
+#kg-login .tabs button{flex:1;padding:9px;border-radius:10px;border:1px solid #cbd5e1;background:#f8fafc;font-weight:700;font-size:14px;color:#475569}
+#kg-login .tabs button.on{background:#0b2a55;color:#fff;border-color:#0b2a55}
+#kg-login label{display:block;font-size:12px;font-weight:700;color:#334155;margin:10px 0 4px}
+#kg-login input{width:100%;box-sizing:border-box;padding:11px 12px;border:1px solid #cbd5e1;border-radius:10px;font-size:16px}
+#kg-login .go{width:100%;margin-top:16px;padding:13px;border:0;border-radius:12px;background:#0b2a55;color:#fff;font-size:16px;font-weight:800}
+#kg-login .go:disabled{opacity:.5}
+#kg-login .msg{margin-top:12px;font-size:13px;font-weight:600;min-height:18px}
+#kg-login .msg.err{color:#dc2626}#kg-login .msg.ok{color:#059669}
+#kg-chip{position:fixed;left:max(8px,env(safe-area-inset-left,0px));bottom:calc(8px + env(safe-area-inset-bottom,0px));z-index:9000;background:rgba(15,23,42,.78);color:#fff;border:0;border-radius:999px;padding:5px 11px;font-size:12px;font-weight:700;font-family:inherit}
+#kg-chip b{background:#ef4444;border-radius:999px;padding:0 6px;margin-left:4px}
+#kg-panel{position:fixed;inset:0;z-index:9500;background:rgba(15,23,42,.5);display:flex;align-items:flex-end;justify-content:center}
+#kg-panel .sheet{background:#fff;width:100%;max-width:560px;max-height:85vh;overflow:auto;border-radius:18px 18px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px));font-family:'IBM Plex Sans KR','Malgun Gothic',sans-serif}
+#kg-panel h2{margin:0 0 10px;font-size:17px;font-weight:800;color:#0b2a55}
+#kg-panel h3{margin:16px 0 6px;font-size:14px;font-weight:800;color:#334155}
+#kg-panel .u{display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid #e2e8f0;font-size:14px;flex-wrap:wrap}
+#kg-panel .u .n{flex:1;min-width:120px}
+#kg-panel .u small{color:#64748b}
+#kg-panel button.s{padding:6px 10px;border-radius:8px;border:1px solid #cbd5e1;background:#f8fafc;font-weight:700;font-size:12px}
+#kg-panel button.s.p{background:#059669;color:#fff;border-color:#059669}
+#kg-panel button.s.r{color:#dc2626}
+#kg-panel .row{display:flex;gap:6px;margin-top:6px}
+#kg-panel .row input{flex:1;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:15px}
+#kg-panel .close{width:100%;margin-top:16px;padding:11px;border-radius:12px;border:0;background:#e2e8f0;font-weight:800}
+</style>
+<script>
+(() => {
+  // ▼ 앱스크립트 웹앱 주소 (배포 후 받은 주소)
+  const DEFAULT_API = 'https://script.google.com/macros/s/AKfycbx_teD1EezN9QxZ0uErRpi9R-FG3L0AKNj9qyS5v29A2vLZYy5rNxnjFJ_3uBcXHtFCdw/exec';
+  const LS = { get: (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} } };
+  try { const a = new URLSearchParams(location.search).get('api'); if (a) LS.set('kg-api', a); } catch (e) {}
+  const API = LS.get('kg-api') || DEFAULT_API;
+  let session = null; try { session = JSON.parse(LS.get('kg-session') || 'null'); } catch (e) {}
+
+  const err = (code, message) => Object.assign(new Error(message || code), { code });
+  async function call(op, body = {}, tries = 2) {
+    let lastE;
+    for (let i = 0; i < tries; i++) {
+      try {
+        const res = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ op, token: session && session.token, ...body }), redirect: 'follow' });
+        const j = await res.json();
+        if (!j.ok) {
+          if (j.code === 'unauthenticated') { logout(j.message); }
+          throw err(j.code, j.message);
+        }
+        return j.r;
+      } catch (e) {
+        lastE = e;
+        if (e && e.code && e.code !== 'busy') throw e;
+        await new Promise(r => setTimeout(r, 800 * (i + 1)));
+      }
+    }
+    throw lastE && lastE.code ? lastE : err('unavailable', '서버에 연결할 수 없습니다');
+  }
+  window.KG = { call, get session() { return session; } };
+
+  // ---------------- 사진 주소 ----------------
+  window.blobSrc = (id) => 'https://lh3.googleusercontent.com/d/' + encodeURIComponent(id) + '=w1600';
+  const blobCache = new Map();
+  const _fetch = window.fetch.bind(window);
+  window.fetch = function (u, o) {
+    if (typeof u === 'string' && u.indexOf('/_blob/') === 0) {
+      const id = decodeURIComponent(u.slice(7));
+      let p = blobCache.get(id);
+      if (!p) {
+        p = call('blob', { id }).then(r => { const bin = atob(r.b64); const a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return new Blob([a], { type: r.type || 'image/jpeg' }); });
+        blobCache.set(id, p); p.catch(() => blobCache.delete(id));
+        if (blobCache.size > 40) blobCache.delete(blobCache.keys().next().value);
+      }
+      return p.then(b => new Response(b, { status: 200, headers: { 'Content-Type': b.type } }), () => new Response('', { status: 404 }));
+    }
+    return _fetch(u, o);
+  };
+  const toB64 = (blob) => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = () => rej(err('invalid_argument', '파일을 읽지 못했습니다')); r.readAsDataURL(blob); });
+
+  // ---------------- 데이터 (db) ----------------
+  const clone = (v) => v == null ? v : JSON.parse(JSON.stringify(v));
+  const colls = new Map();   // 컬렉션 경로 → { docs: Map, ready: Promise|null, loaded: bool }
+  const docCache = new Map(); // 문서 경로 → data|null (컬렉션 전체를 안 받은 문서)
+  const listeners = new Set();
+  let since = 0, polling = false;
+  const parentOf = (path) => path.split('/').slice(0, -1).join('/');
+  const idOf = (path) => path.split('/').pop();
+  const meta = { fromCache: false, hasPendingWrites: false };
+  const mkDoc = (path, data) => ({ id: idOf(path), ref: makeDocRef(path), exists: data != null, data: () => data == null ? undefined : clone(data), metadata: meta });
+
+  function loadColl(path, force) {
+    let c = colls.get(path);
+    if (!c) { c = { docs: new Map(), ready: null, loaded: false }; colls.set(path, c); }
+    if (!c.ready || force) {
+      c.ready = call('list', { coll: path }).then(r => {
+        c.docs = new Map((r.docs || []).map(x => [x.id, x.d]));
+        c.loaded = true;
+        if (!since) since = r.t || 0;
+        startPoll();
+        return c;
+      }).catch(e => { c.ready = null; throw e; });
+    }
+    return c.ready;
+  }
+  function cmp(a, op, b) {
+    switch (op) { case '==': return a === b; case '!=': return a !== b; case '>': return a > b; case '>=': return a >= b; case '<': return a < b; case '<=': return a <= b;
+      case 'in': return Array.isArray(b) && b.includes(a); case 'array-contains': return Array.isArray(a) && a.includes(b); }
+    return false;
+  }
+  const getField = (o, f) => String(f).split('.').reduce((v, k) => v == null ? undefined : v[k], o);
+  function runQuery(q, c) {
+    let list = [...c.docs.entries()].filter(([, d]) => d != null).map(([id, d]) => ({ id, d }));
+    q.where.forEach(([f, op, v]) => { list = list.filter(x => { const a = getField(x.d, f); return a !== undefined && cmp(a, op, v); }); });
+    if (q.order.length) list.sort((x, y) => { for (const [f, dir] of q.order) { const a = getField(x.d, f), b = getField(y.d, f); if (a === b) continue; const r = a > b ? 1 : -1; return dir === 'desc' ? -r : r; } return 0; });
+    if (q.lim != null) list = list.slice(0, q.lim);
+    return list;
+  }
+  function makeQuery(path, q = { where: [], order: [], lim: null }) {
+    const api = {
+      path, id: idOf(path),
+      where: (f, op, v) => makeQuery(path, { ...q, where: [...q.where, [f, op, v]] }),
+      orderBy: (f, dir) => makeQuery(path, { ...q, order: [...q.order, [f, dir || 'asc']] }),
+      limit: (n) => makeQuery(path, { ...q, lim: n }),
+      doc: (id) => makeDocRef(path + '/' + (id || randId())),
+      async add(data) { const r = await call('add', { coll: path, data }); applyLocal(path + '/' + r.id, clone(data)); return makeDocRef(path + '/' + r.id); },
+      async get() { const c = await loadColl(path); const list = runQuery(q, c); return qsnap(list, path, list.map(x => ({ type: 'added', doc: mkDoc(path + '/' + x.id, x.d) }))); },
+      onSnapshot(cb, onErr) {
+        const L = { kind: 'q', path, q, cb, onErr, prev: null, dead: false };
+        listeners.add(L);
+        loadColl(path).then(() => { if (!L.dead) fireQ(L); }).catch(e => { if (!L.dead && onErr) onErr(e); });
+        return () => { L.dead = true; listeners.delete(L); };
+      }
+    };
+    return api;
+  }
+  function qsnap(list, path, changes) {
+    const docs = list.map(x => mkDoc(path + '/' + x.id, x.d));
+    return { docs, size: docs.length, empty: !docs.length, metadata: meta, docChanges: () => changes, forEach: (f) => docs.forEach(f) };
+  }
+  function fireQ(L) {
+    const c = colls.get(L.path); if (!c || !c.loaded) return;
+    const list = runQuery(L.q, c);
+    const now = new Map(list.map(x => [x.id, JSON.stringify(x.d)]));
+    const changes = [];
+    if (L.prev) {
+      list.forEach(x => { const o = L.prev.get(x.id); if (o === undefined) changes.push({ type: 'added', doc: mkDoc(L.path + '/' + x.id, x.d) }); else if (o !== now.get(x.id)) changes.push({ type: 'modified', doc: mkDoc(L.path + '/' + x.id, x.d) }); });
+      L.prev.forEach((o, id) => { if (!now.has(id)) changes.push({ type: 'removed', doc: mkDoc(L.path + '/' + id, null) }); });
+      if (!changes.length) return;
+    } else list.forEach(x => changes.push({ type: 'added', doc: mkDoc(L.path + '/' + x.id, x.d) }));
+    L.prev = now;
+    try { L.cb(qsnap(list, L.path, changes)); } catch (e) { console.error(e); }
+  }
+  function docData(path) {
+    const c = colls.get(parentOf(path));
+    if (c && c.loaded) return c.docs.has(idOf(path)) ? c.docs.get(idOf(path)) : null;
+    return docCache.has(path) ? docCache.get(path) : undefined;
+  }
+  function fireD(L) {
+    const d = docData(L.path); if (d === undefined) return;
+    const s = JSON.stringify(d);
+    if (L.prev === s) return; L.prev = s;
+    try { L.cb(mkDoc(L.path, d)); } catch (e) { console.error(e); }
+  }
+  function applyLocal(path, data) {
+    const c = colls.get(parentOf(path));
+    if (c && c.loaded) { if (data == null) c.docs.delete(idOf(path)); else c.docs.set(idOf(path), data); }
+    docCache.set(path, data == null ? null : data);
+    listeners.forEach(L => { if (L.dead) return; if (L.kind === 'q' && L.path === parentOf(path)) fireQ(L); else if (L.kind === 'd' && L.path === path) fireD(L); });
+  }
+  function randId() { const cs = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'; let s = ''; for (let i = 0; i < 20; i++) s += cs[Math.floor(Math.random() * cs.length)]; return s; }
+  function makeDocRef(path) {
+    return {
+      path, id: idOf(path), parent: { path: parentOf(path) },
+      collection: (sub) => makeQuery(path + '/' + sub),
+      async get() {
+        const c = colls.get(parentOf(path));
+        if (c && c.loaded) return mkDoc(path, docData(path));
+        const r = await call('get', { path }); docCache.set(path, r.d); startPoll(); return mkDoc(path, r.d);
+      },
+      async set(data) { const r = await call('set', { path, data }); applyLocal(path, clone(r.d)); },
+      async update(patch) { const r = await call('update', { path, data: patch }); applyLocal(path, clone(r.d)); },
+      async delete() { await call('delete', { path }); applyLocal(path, null); },
+      async acquire(o = {}) { return call('acquire', { path, holder: o.holder || randId(), ttlMs: o.ttlMs || 10000 }); },
+      onSnapshot(cb, onErr) {
+        const L = { kind: 'd', path, cb, onErr, prev: undefined, dead: false };
+        listeners.add(L);
+        const c = colls.get(parentOf(path));
+        (c && c.ready ? c.ready : call('get', { path }).then(r => { docCache.set(path, r.d); startPoll(); }))
+          .then(() => { if (!L.dead) fireD(L); }).catch(e => { if (!L.dead && onErr) onErr(e); });
+        return () => { L.dead = true; listeners.delete(L); };
+      }
+    };
+  }
+  async function pollOnce() {
+    if (!session) return;
+    if (!since) { try { since = (await call('changes', { since: Date.now() + 1e9 })).t || 1; } catch (e) { return; } }
+    const r = await call('changes', { since });
+    if (r.reset) {
+      since = r.t || since;
+      await Promise.all([...colls.keys()].map(p => loadColl(p, true).catch(() => {})));
+      await Promise.all([...docCache.keys()].filter(p => !(colls.get(parentOf(p)) || {}).loaded).map(p => call('get', { path: p }).then(x => docCache.set(p, x.d)).catch(() => {})));
+      listeners.forEach(L => L.kind === 'q' ? fireQ(L) : fireD(L));
+      return;
+    }
+    (r.ch || []).forEach(x => {
+      const cp = parentOf(x.p);
+      if ((colls.get(cp) || {}).loaded || docCache.has(x.p)) applyLocal(x.p, x.d);
+    });
+    if (r.t > since) since = r.t;
+  }
+  function startPoll() {
+    if (polling) return; polling = true;
+    const loop = async () => {
+      try { await pollOnce(); setStatus(true); } catch (e) { setStatus(false); }
+      setTimeout(loop, document.hidden ? 15000 : 3000);
+    };
+    setTimeout(loop, 3000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) pollOnce().catch(() => {}); });
+  }
+  function setStatus(ok) { const el = document.getElementById('kg-chip'); if (el) el.style.background = ok ? 'rgba(15,23,42,.78)' : 'rgba(220,38,38,.9)'; }
+  const db = { collection: (p) => makeQuery(p), doc: (p) => makeDocRef(p) };
+
+  // ---------------- 사진 저장 (assets) ----------------
+  const assets = {
+    async upload(blob, o = {}) { const b64 = await toB64(blob); return call('upload', { b64, type: o.type || blob.type || 'image/jpeg' }, 3); },
+    async list() { return call('assets'); },
+    async delete(id) { return call('unasset', { id }); }
+  };
+
+  // ---------------- 구글 시트·드라이브 (mcp) ----------------
+  const mcp = {
+    async callTool(server, tool, input) {
+      try { const r = await call('mcp', { tool, input }); return { payload: r.payload, cache: { storedAt: Date.now() } }; }
+      catch (e) { throw (e.code === 'unauthenticated' ? e : err('tool_error', e.message)); }
+    },
+    watchTool(server, tool, input, handler, opts = {}) {
+      let dead = false, timer = null;
+      const run = async () => {
+        if (dead) return;
+        try { const r = await mcp.callTool(server, tool, input); if (!dead) handler({ type: 'data', result: r }); }
+        catch (e) { if (!dead) handler({ type: 'error', error: e }); }
+        if (!dead) timer = setTimeout(run, Math.max(10000, opts.refetchInterval || 30000));
+      };
+      run();
+      return () => { dead = true; clearTimeout(timer); };
+    }
+  };
+
+  // ---------------- 파일 저장 (downloads) ----------------
+  const downloads = {
+    async save({ filename, data }) {
+      const blob = data instanceof Blob ? data : new Blob([data]);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = filename || 'download'; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      return { saved: true };
+    }
+  };
+
+  // ---------------- 로그인 화면 ----------------
+  let readyResolve; const ready = new Promise(r => { readyResolve = r; });
+  let wasReady = false;
+  if (session && session.token) { wasReady = true; readyResolve(); }
+  function logout(msg) {
+    session = null; LS.set('kg-session', null);
+    if (!document.getElementById('kg-login')) { showLogin(msg); }
+  }
+  function saveSession(s) { session = s; LS.set('kg-session', JSON.stringify(s)); }
+  function el(html) { const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstChild; }
+  async function showLogin(msg) {
+    if (!document.body) { document.addEventListener('DOMContentLoaded', () => showLogin(msg)); return; }
+    let sharedOn = false; try { sharedOn = (await call('sharedEnabled')).on; } catch (e) {}
+    const box = el(`<div id="kg-login"><div class="box">
+      <h1>경일글로벌</h1><p class="sub">통합 물류 시스템 · 직원 로그인</p>
+      <div class="tabs"><button data-t="in" class="on">로그인</button><button data-t="up">가입 신청</button>${sharedOn ? '<button data-t="sh">공용</button>' : ''}</div>
+      <form>
+        <div data-f="uid"><label>아이디</label><input name="uid" autocomplete="username" autocapitalize="off" spellcheck="false"></div>
+        <div data-f="name" hidden><label>이름</label><input name="name" autocomplete="name"></div>
+        <div data-f="pw"><label>비밀번호</label><input name="pw" type="password" autocomplete="current-password"></div>
+        <button class="go" type="submit">로그인</button>
+        <div class="msg"></div>
+      </form></div></div>`);
+    document.body.appendChild(box);
+    let mode = 'in';
+    const f = box.querySelector('form'), m = box.querySelector('.msg'), go = box.querySelector('.go');
+    const say = (t, ok) => { m.textContent = t || ''; m.className = 'msg ' + (ok ? 'ok' : 'err'); };
+    if (msg) say(msg);
+    const setMode = (t) => {
+      mode = t; box.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+      box.querySelector('[data-f=uid]').hidden = t === 'sh';
+      box.querySelector('[data-f=name]').hidden = t === 'in';
+      box.querySelector('[data-f=pw] label').textContent = t === 'sh' ? '공용 비밀번호' : '비밀번호';
+      f.pw.autocomplete = t === 'up' ? 'new-password' : 'current-password';
+      go.textContent = t === 'up' ? '가입 신청' : '로그인'; say('');
+    };
+    box.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click', (e) => { e.preventDefault(); setMode(b.dataset.t); }));
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault(); go.disabled = true; say('확인 중…', true);
+      try {
+        if (mode === 'up') {
+          const r = await call('signup', { uid: f.uid.value, pw: f.pw.value, name: f.name.value });
+          if (r.status === 'approved') { const s = await call('login', { uid: f.uid.value, pw: f.pw.value }); done(s); return; }
+          setMode('in'); say('가입 신청 완료! 관리자가 승인하면 로그인할 수 있어요.', true);
+        } else if (mode === 'sh') {
+          done(await call('loginShared', { pw: f.pw.value, name: f.name.value }));
+        } else done(await call('login', { uid: f.uid.value, pw: f.pw.value }));
+      } catch (er) { say(er.message || '실패했습니다'); }
+      finally { go.disabled = false; }
+    });
+    function done(s) {
+      saveSession(s); box.remove();
+      if (wasReady) { location.reload(); return; } // 쓰던 중 로그인이 풀렸던 경우 화면 새로 시작
+      wasReady = true; readyResolve(); chip();
+    }
+  }
+
+  // ---------------- 사용자 표시·관리자 메뉴 ----------------
+  async function chip() {
+    if (!session || !document.body) return;
+    let c = document.getElementById('kg-chip');
+    if (!c) { c = el('<button id="kg-chip" type="button"></button>'); document.body.appendChild(c); c.addEventListener('click', openPanel); }
+    c.textContent = '👤 ' + (session.name || session.uid);
+    if (session.role === 'admin') {
+      try { const r = await call('users'); const n = r.users.filter(u => u.status === 'pending').length; if (n) c.appendChild(el(`<b>${n}</b>`)); } catch (e) {}
+    }
+  }
+  async function openPanel() {
+    const p = el(`<div id="kg-panel"><div class="sheet"><h2>${session.role === 'admin' ? '직원 계정 관리' : '내 계정'}</h2>
+      <div>${esc(session.name || '')} <small style="color:#64748b">(${esc(session.uid)})</small></div>
+      <div id="kg-users"></div><div id="kg-shared"></div>
+      <button class="s r" id="kg-out" style="margin-top:14px">로그아웃</button>
+      <button class="close" id="kg-close">닫기</button></div></div>`);
+    document.body.appendChild(p);
+    p.addEventListener('click', (e) => { if (e.target === p) p.remove(); });
+    p.querySelector('#kg-close').onclick = () => p.remove();
+    p.querySelector('#kg-out').onclick = () => { session = null; LS.set('kg-session', null); location.reload(); };
+    if (session.role !== 'admin') return;
+    const box = p.querySelector('#kg-users');
+    const render = async () => {
+      box.innerHTML = '<p style="color:#64748b;font-size:13px">불러오는 중…</p>';
+      try {
+        const { users } = await call('users');
+        const pend = users.filter(u => u.status === 'pending'), rest = users.filter(u => u.status !== 'pending');
+        const row = (u) => `<div class="u"><div class="n"><b>${esc(u.name)}</b> <small>${esc(u.uid)} · ${u.role === 'admin' ? '관리자' : '직원'}${u.status === 'blocked' ? ' · 차단됨' : ''}</small></div>
+          ${u.status === 'pending' ? `<button class="s p" data-a="ok" data-u="${esc(u.uid)}">승인</button><button class="s r" data-a="del" data-u="${esc(u.uid)}">거절</button>` :
+            u.uid === session.uid ? '' : `${u.status === 'blocked' ? `<button class="s p" data-a="ok" data-u="${esc(u.uid)}">다시 허용</button>` : `<button class="s" data-a="block" data-u="${esc(u.uid)}">차단</button>`}
+            <button class="s" data-a="${u.role === 'admin' ? 'staff' : 'admin'}" data-u="${esc(u.uid)}">${u.role === 'admin' ? '관리자 해제' : '관리자로'}</button>`}</div>`;
+        box.innerHTML = `<h3>승인 대기 (${pend.length})</h3>${pend.map(row).join('') || '<p style="color:#64748b;font-size:13px">없음</p>'}<h3>직원 (${rest.length})</h3>${rest.map(row).join('')}`;
+      } catch (e) { box.innerHTML = `<p style="color:#dc2626">${esc(e.message)}</p>`; }
+    };
+    box.addEventListener('click', async (e) => {
+      const b = e.target.closest('button[data-a]'); if (!b) return; b.disabled = true;
+      const uid = b.dataset.u, a = b.dataset.a;
+      try {
+        if (a === 'ok') await call('setUser', { uid, status: 'approved' });
+        else if (a === 'block') await call('setUser', { uid, status: 'blocked' });
+        else if (a === 'del') await call('delUser', { uid });
+        else await call('setUser', { uid, role: a });
+        await render(); chip();
+      } catch (er) { b.disabled = false; alertBox(er.message); }
+    });
+    render();
+    const sh = p.querySelector('#kg-shared');
+    let on = false; try { on = (await call('sharedEnabled')).on; } catch (e) {}
+    sh.innerHTML = `<h3>공용 비밀번호 로그인 (${on ? '켜짐' : '꺼짐'})</h3>
+      <p style="color:#64748b;font-size:12px;margin:0">개인 계정이 안 될 때 쓰는 예비 방법. 비워 두고 저장하면 꺼집니다.</p>
+      <div class="row"><input id="kg-spw" type="password" placeholder="새 공용 비밀번호"><button class="s p" id="kg-ssave">저장</button></div>`;
+    sh.querySelector('#kg-ssave').onclick = async () => { try { const r = await call('setShared', { pw: sh.querySelector('#kg-spw').value }); sh.querySelector('h3').textContent = `공용 비밀번호 로그인 (${r.on ? '켜짐' : '꺼짐'})`; sh.querySelector('#kg-spw').value = ''; } catch (e) { alertBox(e.message); } };
+  }
+  function alertBox(t) { const s = document.querySelector('#kg-panel .sheet'); if (s) { const m = el(`<p style="color:#dc2626;font-weight:700">${esc(t)}</p>`); s.prepend(m); setTimeout(() => m.remove(), 4000); } }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+  if (!session || !session.token) showLogin();
+  else { const go = () => chip(); document.body ? go() : document.addEventListener('DOMContentLoaded', go); call('me').then(m => { session = { ...session, ...m }; saveSession(session); chip(); }).catch(() => {}); }
+
+  // ---------------- Claude 아티팩트와 같은 모양으로 제공 ----------------
+  const caps = { db, mcp, assets, downloads };
+  window.claude = { use: (name) => ready.then(() => caps[name] || null) };
+})();
+</script>
+
 <script>
 (() => {
   const SHEETS = 'Google Sheets';
@@ -1099,7 +1482,7 @@
     const list = $('photo-modal-list');
     list.innerHTML = ids.map((id, i) => `
       <div class="border border-slate-200 rounded-xl overflow-hidden bg-slate-50 flex flex-col">
-        <button data-big="${esc(id)}" class="block aspect-square bg-slate-200"><img src="/_blob/${esc(id)}" alt="작업 사진 ${i + 1}" loading="lazy" class="w-full h-full object-cover" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'text-xs text-slate-500 p-2 block',textContent:'사진을 불러오지 못했습니다'}))"></button>
+        <button data-big="${esc(id)}" class="block aspect-square bg-slate-200"><img src="${esc(blobSrc(id))}" alt="작업 사진 ${i + 1}" loading="lazy" class="w-full h-full object-cover" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'text-xs text-slate-500 p-2 block',textContent:'사진을 불러오지 못했습니다'}))"></button>
         <div class="flex items-center justify-between px-2 py-1.5 text-[11px] font-bold gap-1">
           <span class="text-slate-600">#${i + 1}</span>
           ${S.downloads ? `<button data-dl="${esc(id)}" data-name="${pn(n)} ${i + 1}.jpg" class="bg-emerald-600 hover:bg-emerald-500 text-white px-2 py-1 rounded">다운로드</button>` : ''}
@@ -2284,7 +2667,7 @@
         if (S.assets) for (const id of [...(it.p1 || []), ...(it.p2 || []), ...(it.p3 || [])]) { try { await S.assets.delete(id); } catch (er) {} }
       } catch (er) { toast('삭제 실패: ' + (er.code === 'invalid_argument' ? '삭제 권한이 없습니다' : er.message)); }
     });
-    else if (t.dataset.big) { $('photo-big-img').src = '/_blob/' + t.dataset.big; $('photo-modal-big').classList.remove('hidden'); }
+    else if (t.dataset.big) { $('photo-big-img').src = blobSrc(t.dataset.big); $('photo-modal-big').classList.remove('hidden'); }
     else if (t.dataset.dl) downloadPhoto(t.dataset.dl, t.dataset.name);
     else if (t.classList.contains('close-photo')) $('photo-viewer-modal').hidden = true;
   });
@@ -2438,7 +2821,7 @@
     cancel: { t: '캔슬', box: 'bg-red-50 border-red-300', tag: 'bg-red-600', btn: 'border-red-600 bg-red-600 text-white' },
     change: { t: '변경', box: 'bg-amber-50 border-amber-300', tag: 'bg-amber-500', btn: 'border-amber-500 bg-amber-500 text-white' },
     notice: { t: '공지', box: 'bg-slate-50 border-slate-300', tag: 'bg-slate-600', btn: 'border-slate-600 bg-slate-600 text-white' } };
-  const nPhotos = (n) => (n.photos && n.photos.length) ? `<div class="flex flex-wrap gap-1.5 mt-1.5">${n.photos.map(id => `<img src="/_blob/${esc(id)}" data-nimg="${esc(id)}" alt="공지 사진" loading="lazy" class="w-16 h-16 object-cover rounded-lg border border-slate-300 cursor-pointer bg-slate-100">`).join('')}</div>` : '';
+  const nPhotos = (n) => (n.photos && n.photos.length) ? `<div class="flex flex-wrap gap-1.5 mt-1.5">${n.photos.map(id => `<img src="${esc(blobSrc(id))}" data-nimg="${esc(id)}" alt="공지 사진" loading="lazy" class="w-16 h-16 object-cover rounded-lg border border-slate-300 cursor-pointer bg-slate-100">`).join('')}</div>` : '';
   var noticeType, noticeOpen, noticeFiles, pcNoticeOpen; // var: 초기화 순서와 무관하게 · noticeOpen: 모바일 전달사항 펼침 · noticeFiles: 공지 첨부 사진
   function todayNotices() {
     return Object.entries(S.notices || {}).filter(([, n]) => n && NTYPE[n.type] && (n.date === kstDate() || (n.type === 'notice' && Date.now() - (n.at || 0) < 7 * 86400000))).sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
@@ -2525,7 +2908,7 @@
     const im = e.target.closest && e.target.closest('[data-nimg]'); if (!im) return;
     let v = $('n-viewer');
     if (!v) { v = document.createElement('div'); v.id = 'n-viewer'; v.className = 'fixed inset-0 z-[80] bg-black/85 flex items-center justify-center p-4'; v.addEventListener('click', () => { v.hidden = true; }); document.body.appendChild(v); }
-    v.innerHTML = `<img src="/_blob/${esc(im.dataset.nimg)}" alt="공지 사진" class="max-w-full max-h-full rounded-xl"><span class="absolute top-4 right-5 text-white text-sm font-black">닫기 ✕</span>`;
+    v.innerHTML = `<img src="${esc(blobSrc(im.dataset.nimg))}" alt="공지 사진" class="max-w-full max-h-full rounded-xl"><span class="absolute top-4 right-5 text-white text-sm font-black">닫기 ✕</span>`;
     v.hidden = false;
   });
   $('pc-notice-send').addEventListener('click', sendNotice);
@@ -2725,7 +3108,7 @@
 
   async function boot() {
     if (!window.claude || !window.claude.use) {
-      notice('이 화면은 claude.ai에서 열어야 데이터가 연결됩니다.');
+      notice('서버에 연결할 수 없습니다.');
       $('db-status').textContent = '연결 안 됨';
       $('table-body').innerHTML = `<tr><td colspan="13" class="text-center py-8 text-slate-400 font-semibold">claude.ai에서 로그인한 상태로 열어 주세요.</td></tr>`;
       return;
