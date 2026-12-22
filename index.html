@@ -962,7 +962,7 @@
 <script>
 (() => {
   const SHEETS = 'Google Sheets';
-  const workerList = ["고무성", "윤동현", "이예성", "김찬양", "황정환", "민태경", "김지홍", "조현우", "관리자"];
+  const workerList = ["고무성", "윤동현", "이예성", "김찬양", "황정환", "민태경", "김지홍", "조현우", "정민우", "관리자"];
   const shoringPhoneMap = {
     "SH": "010-8377-8779", "로케트": "051-442-0058", "로켓트": "051-442-0058", "하람": "010-9419-2245",
     "더옥": "051-971-6949", "우영": "051-643-2333", "신성": "051-634-4353", "신성TLS": "051-634-4353",
@@ -3089,7 +3089,7 @@
   }
 
   // ---------- 화면 코드 버전 (고칠 때마다 올림) ----------
-  var APP_BUILD = 26;
+  var APP_BUILD = 27;
   function tryAutoReload() { // 사진 올리는 중·입력 중이 아닐 때만, 10분에 한 번까지
     if (!S.outdated) return;
     let last = 0; try { last = Number(localStorage.getItem('kigl-reload-at') || 0); } catch (e) {}
