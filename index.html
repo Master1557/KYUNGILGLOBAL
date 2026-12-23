@@ -484,6 +484,21 @@ td .photo-preview-list [data-zipall]:hover { color: var(--ink); }
   #mobile-app .m-tab-btn { font-size: 14px; }
 }
 @media (max-width: 339px) { #m-to-desktop { display: none; } }
+
+/* ─── 계절 장식: 눈 (season.js) ─── 머리글 위, 팝업·사진·카메라 화면 아래에 떠 있고 누르기는 그대로 통과 */
+#snow { position: fixed; inset: 0; z-index: 45; overflow: hidden; pointer-events: none; contain: strict; }
+#snow > span { position: absolute; top: 0; animation: snow-fall var(--d) linear var(--o) infinite; will-change: transform; }
+#snow > span > span { display: block; animation: snow-sway var(--s) ease-in-out var(--p) infinite alternate; will-change: transform; }
+/* 글자 위를 지나가도 차량번호·CNTR#가 비쳐 보이게 반투명으로 */
+#snow .b { border-radius: 50%; background: radial-gradient(circle at 40% 36%, rgba(60, 130, 235, .06) 0 22%, rgba(60, 130, 235, .34) 100%); }
+#snow .c { color: rgba(60, 130, 235, .46); } #snow svg { display: block; width: 100%; height: 100%; }
+@keyframes snow-fall { from { transform: translateY(-28px); } to { transform: translateY(calc(100vh + 28px)); } }
+@keyframes snow-sway { from { transform: translateX(calc(var(--x) * -1)) rotate(-35deg); } to { transform: translateX(var(--x)) rotate(35deg); } }
+@media print { #snow { display: none; } }
+#snow-set { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line); padding-top: 16px; }
+#snow-set p { font-size: 13px; font-weight: 700; color: #38435e; margin: 0; } #snow-set small { font-size: 13px; color: var(--mut); }
+#snow-set button { flex: none; height: 36px; min-width: 64px; border-radius: 8px; border: 1px solid var(--line2); background: #fff; color: var(--mut); font-size: 13px; font-weight: 600; }
+#snow-set button[aria-checked=true] { background: #eff4fd; border-color: #bfd2f7; color: #1e43a0; }
 </style>
 
 <!-- Header -->
@@ -1462,6 +1477,44 @@ td .photo-preview-list [data-zipall]:hover { color: var(--ink); }
   const boxes = ['m-dashboard', 'm-import', 'm-export'].map(id => document.getElementById(id)).filter(Boolean);
   boxes.forEach(b => { new MutationObserver(() => fit(b)).observe(b, { childList: true }); ro.observe(b); }); // 목록이 새로 그려질 때
   window.addEventListener('resize', () => boxes.forEach(fit)); // 글꼴이 늦게 도착해 글자 폭이 바뀔 때
+})();
+// [계절 장식] 눈 내리기: 화면 위에 은은하게 떠 있기만 하고 누르기·입력·저장에는 관여하지 않음. 정해 둔 날이 지나면 저절로 그침
+(() => {
+  const END = Date.UTC(2027, 0, 3, 15); // 2027-01-04 0시(한국)부터는 안 내림
+  const KEY = 'kigl_snow'; const saved = () => { try { return localStorage.getItem(KEY); } catch (e) { return null; } };
+  const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)'); // '동작 줄이기'를 켠 기기는 쉼
+  const CRYSTAL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">' + [0, 60, 120].map(r => `<path transform="rotate(${r} 12 12)" d="M12 2v20M9.3 4.2 12 6.8l2.7-2.6M9.3 19.8l2.7-2.6 2.7 2.6"/>`).join('') + '</svg>';
+  let box = null, made = null, timer = 0, on = saved() !== '0';
+  const season = () => Date.now() < END;
+  function draw() {
+    const show = on && season() && !(calm && calm.matches);
+    if (!show) { if (box) { box.remove(); box = null; } return; }
+    const small = innerWidth < 768, n = Math.round(Math.min(64, Math.max(18, innerWidth * innerHeight / 28000)));
+    if (!innerWidth || !innerHeight) return; // 아직 화면 크기가 안 정해짐 → 정해지면(resize) 다시 불림
+    if (box) { if (small === made.small && Math.abs(n - made.n) <= made.n * .25) return; box.remove(); } // 창 크기가 크게 바뀐 때만 눈송이 수를 다시 맞춤
+    made = { small, n };
+    box = document.createElement('div'); box.id = 'snow'; box.setAttribute('aria-hidden', 'true');
+    const r = (a, b) => a + Math.random() * (b - a);
+    for (let i = 0; i < n; i++) {
+      const c = i % 2 === 0, d = r(13, 25), s = r(3, 6), size = c ? (small ? r(11, 18) : r(15, 28)) : r(6, 12);
+      const f = document.createElement('span'); f.style.cssText = `left:${((i + Math.random()) / n * 100).toFixed(1)}%;--d:${d.toFixed(1)}s;--o:-${r(0, d).toFixed(1)}s`;
+      const g = document.createElement('span'); g.className = c ? 'c' : 'b'; g.style.cssText = `width:${size.toFixed(1)}px;height:${size.toFixed(1)}px;opacity:${r(.75, 1).toFixed(2)};--s:${s.toFixed(1)}s;--p:-${r(0, s).toFixed(1)}s;--x:${r(8, 26).toFixed(0)}px`;
+      if (c) g.innerHTML = CRYSTAL; f.appendChild(g); box.appendChild(f);
+    }
+    document.body.appendChild(box);
+  }
+  // 환경설정(⚙) 안에 이 기기에서만 켜고 끄는 단추
+  const err = document.getElementById('settings-error'); let btn = null;
+  if (err && season()) {
+    const row = document.createElement('div'); row.id = 'snow-set'; row.innerHTML = '<div><p>❄️ 눈 내리기</p><small>이 기기에서만 켜고 끕니다 · 1월 3일까지</small></div><button type="button" role="switch"></button>';
+    err.parentNode.insertBefore(row, err); btn = row.querySelector('button');
+    btn.addEventListener('click', () => { on = !on; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch (e) {} label(); draw(); });
+  }
+  function label() { if (btn) { btn.textContent = on ? '켜짐' : '꺼짐'; btn.setAttribute('aria-checked', String(on)); } }
+  label(); draw();
+  if (calm && calm.addEventListener) calm.addEventListener('change', draw);
+  window.addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(draw, 300); });
+  setInterval(draw, 600000); // 하루 종일 켜 두는 PC도 날짜가 지나면 그치게
 })();
 </script>
 <script>
@@ -3601,7 +3654,7 @@ td .photo-preview-list [data-zipall]:hover { color: var(--ink); }
   }
 
   // ---------- 화면 코드 버전 (고칠 때마다 올림) ----------
-  var APP_BUILD = 30;
+  var APP_BUILD = 31;
   function tryAutoReload() { // 사진 올리는 중·입력 중이 아닐 때만, 10분에 한 번까지
     if (!S.outdated) return;
     let last = 0; try { last = Number(localStorage.getItem('kigl-reload-at') || 0); } catch (e) {}
