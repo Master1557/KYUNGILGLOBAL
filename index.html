@@ -578,8 +578,8 @@ html[data-skin=dark][data-skin] { color-scheme: dark !important; }
 .sk.auto .b { background: linear-gradient(90deg, #ffdfe9 0 25%, #96e0f6 0 50%, #f7d3a4 0 75%, #c8dff7 0); } .sk.auto .h { background: #ffffff; } .sk.auto .b i { display: none; }
 @media (max-width: 400px) { #skin-set .l { gap: 6px; } .sk .n { font-size: 11.5px; letter-spacing: -.03em; } }
 
-/* ═══ PC 표 선: 칸 구분이 잘 되게 검은색으로 진하게 (다크 테마만 밝은 선) ═══ */
-html { --grid: #111111; } html[data-skin=dark] { --grid: #8e9cbd; }
+/* ═══ PC 표 선: 칸이 구분될 만큼의 회색 (예전 #e1e6ef는 너무 연하고, 검정은 너무 튐) ═══ */
+html { --grid: #aeb4be; } html[data-skin=dark] { --grid: #4d5876; }
 .tab table { border-collapse: collapse; }
 .tab table tbody td, [data-skin=excel] .tab table tbody td { border: 1px solid var(--grid) !important; }
 .tab table tbody tr { border-color: var(--grid) !important; }
@@ -3768,7 +3768,7 @@ html { --grid: #111111; } html[data-skin=dark] { --grid: #8e9cbd; }
   }
 
   // ---------- 화면 코드 버전 (고칠 때마다 올림) ----------
-  var APP_BUILD = 33;
+  var APP_BUILD = 34;
   function tryAutoReload() { // 사진 올리는 중·입력 중이 아닐 때만, 10분에 한 번까지
     if (!S.outdated) return;
     let last = 0; try { last = Number(localStorage.getItem('kigl-reload-at') || 0); } catch (e) {}
