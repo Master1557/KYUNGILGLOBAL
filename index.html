@@ -453,6 +453,13 @@ td .photo-preview-list [data-zipall]:hover { color: var(--ink); }
 [data-mexpand] > span:nth-child(2), [data-sexpand] > span:nth-child(2) { font-size: 15px; font-weight: 700; }
 [data-mexpand] > span:nth-child(3), [data-sexpand] > span:nth-child(3) { font-size: 13px; font-weight: 400; color: #4e5a75; }
 [data-mexpand] > span:last-child, [data-sexpand] > span:last-child { font-size: 13px; font-weight: 600; }
+/* 길어서 잘리는 화주명·내용: 전광판처럼 왼쪽으로 흐름 (marquee.js 가 잘린 칸에만 .mq 를 붙임) */
+.mq { text-overflow: clip !important; }
+.mq-in { display: block; width: max-content; animation: mq var(--mq-t) linear var(--mq-o) infinite; will-change: transform; }
+.mq-in::after { content: attr(data-t); padding: 0 36px; }
+@keyframes mq { 0%, 20% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
+.mq-wide { grid-column: 1 / -1; } /* 펼친 카드의 화주명 입력칸: 길면 한 줄 전체로 넓힘 */
+@media (prefers-reduced-motion: reduce) { .mq { white-space: normal !important; word-break: break-all; line-height: 1.25; } .mq-in { display: inline; animation: none; } .mq-in::after { content: none; } } /* '동작 줄이기'를 켠 폰은 두 줄로 */
 /* 펼친 카드: 칸마다 있던 상자 대신 제목-내용만 */
 .m-card { border-color: var(--line2) !important; border-radius: 12px !important; box-shadow: none !important; padding: 14px !important; }
 .m-card .border-b { padding-bottom: 11px; border-color: var(--line); }
@@ -1423,6 +1430,38 @@ td .photo-preview-list [data-zipall]:hover { color: var(--ink); }
   }
   // 글꼴이 늦게 도착하면 비고칸 높이를 한 번 다시 맞춤
   let ft; if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => { clearTimeout(ft); ft = setTimeout(() => window.dispatchEvent(new Event('resize')), 150); });
+})();
+// [휴대폰] 한 줄 목록에서 길어서 잘리는 화주명·내용만 전광판처럼 흐르게 함.
+// 기능 코드는 그대로 두고, 목록이 그려진 뒤 '잘린 칸'만 찾아 글자를 감쌈 (짧은 글자는 건드리지 않음)
+(() => {
+  if (!window.ResizeObserver || !window.MutationObserver) return; // 아주 옛날 폰은 예전처럼 … 표시
+  const ROW = '[data-mexpand] > .truncate, [data-sexpand] > .truncate';
+  const GAP = 36, SPEED = 38, MOVE = 0.8; // 글자 사이 간격(px) · 1초에 움직이는 거리(px) · 한 바퀴 중 움직이는 비율(나머지는 처음에 멈춰서 읽는 시간)
+  const since = new Map(); // 줄+글자 → 흐르기 시작한 때. 목록이 다시 그려져도 처음으로 튀지 않고 이어서 흐름
+  const width = new Map();
+  function fit(box) {
+    if (!box.clientWidth) return; // 안 보이는 화면은 열릴 때 처리
+    const els = [...box.querySelectorAll(ROW)];
+    for (const el of els) if (el.firstElementChild) { el.textContent = el.textContent; el.classList.remove('mq'); }
+    const w = els.map(el => el.scrollWidth > el.clientWidth ? el.scrollWidth : 0); // 먼저 전부 재고, 그다음에 한꺼번에 바꿈
+    // 펼친 카드의 화주명은 입력칸이라 흐르게 할 수 없어서, 잘리면 칸을 한 줄 전체로 넓힘
+    const names = [...box.querySelectorAll('.m-card input[data-field=clientName]')], cut = names.map(n => n.scrollWidth > n.clientWidth);
+    const now = performance.now(); if (since.size > 3000) since.clear();
+    names.forEach((n, i) => { if (cut[i]) n.parentNode.classList.add('mq-wide'); });
+    els.forEach((el, i) => {
+      if (!w[i]) return;
+      const text = el.textContent, d = el.parentNode.dataset, key = box.id + '|' + (d.mexpand || d.sexpand) + '|' + text;
+      if (!since.has(key)) since.set(key, now);
+      const t = (w[i] + GAP) / SPEED / MOVE, inn = document.createElement('span');
+      inn.className = 'mq-in'; inn.dataset.t = text; inn.textContent = text;
+      inn.style.setProperty('--mq-t', t.toFixed(2) + 's'); inn.style.setProperty('--mq-o', '-' + ((now - since.get(key)) / 1000 % t).toFixed(2) + 's');
+      el.textContent = ''; el.appendChild(inn); el.classList.add('mq');
+    });
+  }
+  const ro = new ResizeObserver(list => list.forEach(e => { const b = e.target, w = b.clientWidth; if (width.get(b) !== w) { width.set(b, w); fit(b); } })); // 탭을 열 때 · 화면을 돌릴 때
+  const boxes = ['m-dashboard', 'm-import', 'm-export'].map(id => document.getElementById(id)).filter(Boolean);
+  boxes.forEach(b => { new MutationObserver(() => fit(b)).observe(b, { childList: true }); ro.observe(b); }); // 목록이 새로 그려질 때
+  window.addEventListener('resize', () => boxes.forEach(fit)); // 글꼴이 늦게 도착해 글자 폭이 바뀔 때
 })();
 </script>
 <script>
@@ -3562,7 +3601,7 @@ td .photo-preview-list [data-zipall]:hover { color: var(--ink); }
   }
 
   // ---------- 화면 코드 버전 (고칠 때마다 올림) ----------
-  var APP_BUILD = 29;
+  var APP_BUILD = 30;
   function tryAutoReload() { // 사진 올리는 중·입력 중이 아닐 때만, 10분에 한 번까지
     if (!S.outdated) return;
     let last = 0; try { last = Number(localStorage.getItem('kigl-reload-at') || 0); } catch (e) {}
