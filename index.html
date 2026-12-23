@@ -2102,17 +2102,17 @@ td .photo-preview-list [data-zipall]:hover { color: var(--ink); }
       const res = await S.mcp.callTool(SHEETS, 'get_values', { spreadsheetId: KIOSK_LOG_SHEET_ID, range: "'키오스크접수'!G1:N5000" });
       const rows = extractValues(res.payload) || [];
       if (rows.length < 2) return;
-      const out = [['사무실확인']]; let changed = false;
+      const out = [['사무실확인']]; let changed = false; const cells = []; // [깃허브판] 바뀐 칸만 적음
       for (let i = 1; i < rows.length; i++) {
         const r = rows[i] || [], id = String(r[0] || '').trim(), sent = String(r[1] || '').trim(), cur = String(r[7] || '');
         const it = id && S.items[id];
         if (!cur && !sent && it && !it.pending) { // 아직 안 보낸 줄 + 확인됨(또는 사무실 접수) → 표시
           const d = new Date((it.confirmedAt || Date.now()) + 9 * 3600 * 1000); const p = (n) => String(n).padStart(2, '0');
-          out.push([`확인 ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}${it.confirmedBy ? ' ' + it.confirmedBy : ''}`]); changed = true;
+          out.push([`확인 ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}${it.confirmedBy ? ' ' + it.confirmedBy : ''}`]); changed = true; cells.push([i + 1, out[out.length - 1]]);
         } else out.push([cur]);
       }
       if (!changed) return;
-      await S.mcp.callTool(SHEETS, 'update_values', { spreadsheetId: KIOSK_LOG_SHEET_ID, range: `'키오스크접수'!N1:N${out.length}`, values: out });
+      for (const [r, v] of cells) await S.mcp.callTool(SHEETS, 'update_values', { spreadsheetId: KIOSK_LOG_SHEET_ID, range: `'키오스크접수'!N${r}`, values: [v] });
     } catch (e) { console.warn('접수 확인 기록 실패', e && e.code); }
     finally { cfRunning = false; }
   }
@@ -2171,12 +2171,17 @@ td .photo-preview-list [data-zipall]:hover { color: var(--ink); }
   }
   setInterval(queueRelay, 60000);
   // ---------- 접수 진행상태 → 로그 파일 J열 (화주용 대기순서 조회 사이트가 이 값을 읽음) ----------
+  // [깃허브판] 접수 시트를 실제 시스템(클로드)과 같이 쓰므로 실제 접수의 '진행상태' 칸은 절대 건드리지 않음.
+  // 이 사이트에 없는 접수를 'REMOVED'로 덮어쓰는 것을 막음. 깃허브판으로 완전히 옮길 때만 true 로 바꿀 것.
+  var WRITE_QUEUE_STATUS = false;
   let qsTimer = null, qsRunning = false;
   function queueStatusSync() {
+    if (!WRITE_QUEUE_STATUS) return;
     if (!isDesk() || !S.mcp || !S.itemsLoaded) return;
     clearTimeout(qsTimer); qsTimer = setTimeout(runStatusSync, 3000);
   }
   async function runStatusSync() {
+    if (!WRITE_QUEUE_STATUS) return;
     if (qsRunning) { queueStatusSync(); return; }
     qsRunning = true;
     try {
