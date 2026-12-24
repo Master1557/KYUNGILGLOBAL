@@ -3870,7 +3870,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
   }
 
   // ---------- 화면 코드 버전 (고칠 때마다 올림) ----------
-  var APP_BUILD = 37;
+  var APP_BUILD = 38;
   function tryAutoReload() { // 사진 올리는 중·입력 중이 아닐 때만, 10분에 한 번까지
     if (!S.outdated) return;
     let last = 0; try { last = Number(localStorage.getItem('kigl-reload-at') || 0); } catch (e) {}
@@ -3935,6 +3935,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
     }, () => {});
     db.collection('photo_backup').onSnapshot((snap) => {
       backupJobs = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.at || 0) - (b.at || 0));
+      if (!snap.metadata.fromCache && !S.backupLoaded) { S.backupLoaded = true; setTimeout(maybeCleanupPhotos, 1000); }
       if (backupJobs.length && !snap.metadata.fromCache) setTimeout(runBackup, 3000);
     }, () => {});
     db.collection('sheet_state').onSnapshot((snap) => {
@@ -4622,47 +4623,67 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
     catch (e) { if (e && e.code === 'invalid_argument') await ref.set({ folders: { ...folders, [date]: id } }); else throw e; }
     return (folderMemo[date] = id);
   }
+  // 사진 한 장이 안 올라가도 뒤에 있는 사진은 계속 올라가게 함 (12/21에 1MB 넘는 사진 한 장 때문에 백업 전체가 멈췄던 문제)
+  const BK_ID = 'bk-' + Math.random().toString(36).slice(2), BK_BIG = 750000; // 커넥터로 한 번에 보낼 수 있는 글자가 1MB라, 사진으로는 약 750KB까지
+  const BK_STOP = ['server_not_connected', 'needs_reauth', 'not_in_manifest', 'approval_required', 'consent_required', 'blocked_by_policy', 'selection_required', 'server_not_found', 'not_granted', 'capability_disabled', 'capability_removed', 'user_changed'];
+  const BK_WAIT = ['server_unavailable', 'rate_limited', 'upstream_error', 'cancelled', 'unavailable', 'resource_exhausted', 'busy', 'offline'];
+  let bkFile = null, bkTry = {};
+  async function shrinkForBackup(blob) {
+    for (const [k, q] of [[1, .62], [.85, .62], [.7, .55], [.5, .5]]) {
+      const im = await createImageBitmap(blob), c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); if (im.close) im.close();
+      const b = await new Promise(r => c.toBlob(r, 'image/jpeg', q)); if (b && b.size < BK_BIG) return b;
+    }
+    throw { code: 'bad_request', message: '사진을 줄이지 못했습니다' };
+  }
+  async function putBackup(name, blob, folder) {
+    const put = (body) => S.mcp.callTool(DRIVE, 'create_file', { title: name, base64Content: body, contentMimeType: 'image/jpeg', parentId: folder, disableConversionToGoogleType: true });
+    if (window.KG || blob.size < BK_BIG) return put(await blobToB64(blob));
+    if (bkFile === null) { try { const l = await S.mcp.listTools(); bkFile = !!(l && l.fileArgs); } catch (e) { bkFile = false; } }
+    if (bkFile) { try { return await put({ $file: { data: blob, name: 'photo.jpg', type: 'image/jpeg' } }); } catch (e) { if (BK_STOP.includes(e && e.code) && e.code !== 'capability_disabled') throw e; if (BK_WAIT.includes(e && e.code)) throw e; bkFile = false; } } // 큰 사진을 원본 그대로 보내는 길이 안 되면 줄여서 보냄
+    return put(await blobToB64(await shrinkForBackup(blob)));
+  }
   async function runBackup() {
     if (backupRunning || driveBlocked || !isDesk() || !S.db || !S.mcp || !backupJobs.length) return;
-    backupRunning = true;
+    backupRunning = true; let again = false;
     try {
-      const lock = await S.db.doc('maintenance/backup_lock').acquire({ holder: 'bk-' + Math.random().toString(36).slice(2), ttlMs: 180000 });
+      const lock = await S.db.doc('maintenance/backup_lock').acquire({ holder: BK_ID, ttlMs: 180000 });
       if (!lock.acquired) return;
-      const started = Date.now();
-      let okCount = 0; // 이 PC에서 한 장이라도 성공해야 개별 실패로 셈 (권한 문제로 사진이 버려지지 않게)
-      for (const job of backupJobs) {
-        const left = job.ids.filter(id => !(job.done || []).includes(id) && ((job.fails || {})[id] || 0) < 3);
-        if (!left.length) { try { await S.db.doc('photo_backup/' + job.id).delete(); } catch (e) {} continue; }
+      const started = Date.now(), late = () => Date.now() - started > 150000;
+      let okCount = 0, bad = 0, stop = null; const unsure = []; // 한 장이라도 올라간 뒤에만 그 사진 탓으로 셈 (연결 문제로 사진이 버려지지 않게)
+      let left = backupJobs.reduce((n, j) => n + (j.ids || []).filter(id => !(j.done || []).includes(id)).length, 0);
+      const tried = (j) => Math.max(0, ...(j.ids || []).map(id => bkTry[id] || 0)); // 안 올라갔던 사진이 든 묶음은 뒤로 미룸
+      for (const job of backupJobs.slice().sort((a, b) => tried(a) - tried(b))) {
+        const todo = job.ids.filter(id => !(job.done || []).includes(id) && ((job.fails || {})[id] || 0) < 3);
+        if (!todo.length) { try { await S.db.doc('photo_backup/' + job.id).delete(); } catch (e) {} continue; }
         const folder = await dateFolder(job.date);
-        const done = [...(job.done || [])], fails = { ...(job.fails || {}) };
-        for (const id of left) {
-          if (Date.now() - started > 150000) break;
-          backupStatus(`사진 백업 중... (${job.label})`);
+        const done = [...(job.done || [])], fails = { ...(job.fails || {}) }; let changed = false;
+        const one = async (id) => {
           try {
             const r = await fetch('/_blob/' + id);
-            if (r.ok) {
-              const b64 = await blobToB64(await r.blob());
-              const name = `${job.label}_${pn(job.slot)}_${String(job.ids.indexOf(id) + 1).padStart(2, '0')}_${id.slice(0, 6)}.jpg`;
-              await S.mcp.callTool(DRIVE, 'create_file', { title: name, base64Content: b64, contentMimeType: 'image/jpeg', parentId: folder, disableConversionToGoogleType: true });
-            }
-            done.push(id); okCount++; // 이미 지워진 사진(404)도 완료로 처리
+            if (r.ok) await putBackup(`${job.label}_${pn(job.slot)}_${String(job.ids.indexOf(id) + 1).padStart(2, '0')}_${id.slice(0, 6)}.jpg`, await r.blob(), folder);
+            else if (r.status !== 404 && r.status !== 410) throw { code: 'unavailable' }; // 이미 지워진 사진(404)만 완료로 처리
+            done.push(id); changed = true; okCount++; bad = 0; left--; backupStatus(`사진 백업 중 · 남은 사진 ${left}장 (${job.label})`);
           } catch (e) {
-            if (!okCount || (e && ['server_not_connected', 'needs_reauth', 'not_in_manifest', 'approval_required', 'consent_required', 'blocked_by_policy', 'selection_required'].includes(e.code))) { driveBlocked = (e && e.code) || 'error'; throw e; }
-            fails[id] = (fails[id] || 0) + 1;
+            const code = (e && e.code) || 'error'; console.warn('사진 백업 실패', job.label, id.slice(0, 6), code);
+            if (BK_STOP.includes(code)) { driveBlocked = code; stop = e; return; }
+            bad++; bkTry[id] = (bkTry[id] || 0) + 1; if ((BK_WAIT.includes(code) || !(e && e.code)) && bkTry[id] < 3) { if (bad >= 4) stop = e; return; } // 잠깐 끊긴 것: 다음에 다시
+            unsure.push([job, id]); changed = true; if (bad >= 6 && !okCount) stop = e;
           }
+        };
+        const q = todo.slice(); await Promise.all([0, 1].map(async () => { while (q.length && !stop && !late()) await one(q.shift()); }));
+        if (okCount) for (const [j, id] of unsure.splice(0)) { if (j === job) fails[id] = (fails[id] || 0) + 1; else { const f = { ...(j.fails || {}), [id]: ((j.fails || {})[id] || 0) + 1 }; j.fails = f; try { await S.db.doc('photo_backup/' + j.id).update({ fails: f }); } catch (e) {} } }
+        if (changed) {
+          const remaining = job.ids.filter(id => !done.includes(id) && (fails[id] || 0) < 3);
+          try { if (!remaining.length) await S.db.doc('photo_backup/' + job.id).delete(); else await S.db.doc('photo_backup/' + job.id).update({ done, fails }); } catch (e) {}
         }
-        const remaining = job.ids.filter(id => !done.includes(id) && (fails[id] || 0) < 3);
-        try {
-          if (!remaining.length) await S.db.doc('photo_backup/' + job.id).delete();
-          else await S.db.doc('photo_backup/' + job.id).update({ done, fails });
-        } catch (e) {}
-        if (Date.now() - started > 150000) break;
+        if (stop) throw stop; if (late()) { again = true; break; }
       }
-      backupStatus('사진 백업 완료 · ' + timeStr(Date.now()));
+      if (!again) backupStatus('사진 백업 완료 · ' + timeStr(Date.now()));
     } catch (e) {
       console.warn('사진 백업 중단', e && e.code);
       backupStatus(driveBlocked ? '사진 백업 대기: 이 PC에서 구글 드라이브 연결을 허용해 주세요 (claude.ai 설정 → 커넥터)' : '사진 백업 일시 실패, 잠시 후 다시 시도합니다');
-    } finally { backupRunning = false; }
+    } finally { backupRunning = false; if (again) setTimeout(runBackup, 1500); } // 밀린 사진이 많으면 쉬지 않고 이어서
   }
   setInterval(() => { if (backupJobs.length) runBackup(); }, 120000);
 
@@ -4673,7 +4694,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
   const PHOTO_KEEP_MS = 7 * 24 * 3600 * 1000;
   let cleanupRunning = false;
   async function maybeCleanupPhotos(force) {
-    if (cleanupRunning || S.outdated || !S.db || !S.assets || !S.itemsLoaded || !S.stateLoaded || (S.uploading && !force)) return;
+    if (cleanupRunning || S.outdated || !S.db || !S.assets || !S.itemsLoaded || !S.stateLoaded || !S.backupLoaded || (S.uploading && !force)) return;
     cleanupRunning = true;
     try {
       const ref = S.db.doc('maintenance/photo_cleanup');
@@ -4685,7 +4706,8 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
 
       const { assets, usage } = await S.assets.list();
       const imgs = assets.filter(a => String(a.contentType || '').startsWith('image/'));
-      const old = new Set(imgs.filter(a => Date.now() - Date.parse(a.createdAt) > PHOTO_KEEP_MS).map(a => a.id));
+      const waiting = new Set((backupJobs || []).flatMap(j => (j.ids || []).filter(id => !(j.done || []).includes(id)))); // 드라이브 백업이 아직 안 된 사진은 21일까지 기다림
+      const old = new Set(imgs.filter(a => { const age = Date.now() - Date.parse(a.createdAt); return age > PHOTO_KEEP_MS && (!waiting.has(a.id) || age > 3 * PHOTO_KEEP_MS); }).map(a => a.id));
       // 저장공간이 거의 다 차면(90% 이상): 오래된 사진부터 지워서 사용량을 50%까지 낮춤
       // (드라이브 백업이 아직 안 끝난 사진과 전달사항 사진은 건너뜀)
       let capRemoved = 0;
