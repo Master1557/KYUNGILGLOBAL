@@ -518,11 +518,17 @@ td .photo-preview-list [data-zipall]:hover { color: var(--ink); }
 @keyframes snow-fall { from { transform: translateY(-28px); } to { transform: translateY(calc(100vh + 28px)); } }
 @keyframes snow-sway { from { transform: translateX(calc(var(--x) * -1)) rotate(-35deg); } to { transform: translateX(var(--x)) rotate(35deg); } }
 @keyframes leaf-sway { from { transform: translateX(calc(var(--x) * -2)) rotate(-70deg); } to { transform: translateX(calc(var(--x) * 2)) rotate(80deg); } }
-@media print { #snow { display: none; } }
-#snow-set { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line); padding-top: 16px; }
-#snow-set p { font-size: 13px; font-weight: 700; color: rgb(var(--t-slate-700, var(--slate-700))); margin: 0; } #snow-set small { font-size: 13px; color: var(--mut); }
-#snow-set button { flex: none; height: 36px; min-width: 64px; border-radius: calc(8px * var(--r, 1)); border: 1px solid var(--line2); background: rgb(var(--card)); color: var(--mut); font-size: 13px; font-weight: 600; }
-#snow-set button[aria-checked=true] { background: var(--hd-who); border-color: var(--hd-who-line); color: var(--hd-who-ink); }
+@media print { #snow, #pile, #tilt-ask { display: none; } }
+/* 쌓이는 눈 (pile.js): 화면 맨 아래. 누르기는 통과하고, 맨 끝 줄이 눈에 가리지 않게 그만큼 더 내려가게 함 */
+#pile { position: fixed; left: 0; bottom: 0; width: 100%; z-index: 44; pointer-events: none; --sb: env(safe-area-inset-bottom, 0px); }
+html.has-pile body { padding-bottom: 26px; } @media (max-width: 767px) { html.has-pile body { padding-bottom: 18px; } }
+@media (pointer: coarse) { html.has-pile, html.has-pile body { overscroll-behavior-x: none; } } /* 손가락으로 눈을 옆으로 쓸 때 브라우저가 '뒤로 가기'로 알아듣지 않게 */
+#tilt-ask { position: fixed; z-index: 47; left: 50%; bottom: calc(58px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); display: flex; align-items: center; gap: 8px; width: max-content; max-width: calc(100vw - 24px); padding: 8px 8px 8px 16px; border-radius: 14px; background: rgb(var(--card)); color: var(--ink); border: 1px solid var(--line2); box-shadow: 0 10px 30px rgba(20, 30, 60, .24); font-size: 14px; font-weight: 600; }
+#tilt-ask button { min-height: 40px; min-width: 40px; border-radius: 10px; font-size: 14px; font-weight: 700; color: var(--mut); } #tilt-ask button:nth-of-type(1):not(:last-child) { padding: 0 14px; background: var(--hd-who, #1d4ed8); color: var(--hd-who-ink, #fff); border: 1px solid var(--hd-who-line, transparent); }
+#settingsModal .snow-set[hidden] { display: none; } #settingsModal .snow-set { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line); padding-top: 16px; }
+.snow-set p { font-size: 13px; font-weight: 700; color: rgb(var(--t-slate-700, var(--slate-700))); margin: 0; } .snow-set small { font-size: 13px; color: var(--mut); }
+.snow-set button { flex: none; height: 36px; min-width: 64px; border-radius: calc(8px * var(--r, 1)); border: 1px solid var(--line2); background: rgb(var(--card)); color: var(--mut); font-size: 13px; font-weight: 600; }
+.snow-set button[aria-checked=true] { background: var(--hd-who); border-color: var(--hd-who-line); color: var(--hd-who-ink); }
 /* ═══ 테마 공통 ═══ 색은 위쪽 테마 값에서, 그림이 놓이는 자리는 여기서 정함 (기본 테마는 그림이 없어 예전과 같음) */
 html { --hd-layers: var(--hd-top, none) 0 0 / auto 13px repeat-x, var(--hd-bg); --hd-layers-m: var(--hd-top, none) 0 0 / auto 10px repeat-x, var(--hd-bg); background: var(--pat, none), var(--bg); }
 @media (min-width: 1520px) { html { --hd-layers: var(--hd-top, none) 0 0 / auto 13px repeat-x, var(--art, none) right 408px bottom 0 / auto 52px no-repeat, var(--hd-bg); } } /* 그림은 '대화방' 단추 왼쪽에 */
@@ -1694,6 +1700,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
   const kindNow = () => FLY[document.documentElement.dataset.skin] || (Date.now() < END ? 'snow' : '');
   function draw() {
     const kind = on && !(calm && calm.matches) ? kindNow() : '';
+    if (innerWidth && innerHeight) { pile.set(kind === 'snow' && pileOn && !/^#kiosk/.test(location.hash)); tilt.fit(); }
     if (!kind) { if (box) { box.remove(); box = null; } return; }
     if (!innerWidth || !innerHeight) return; // 아직 화면 크기가 안 정해짐 → 정해지면(resize) 다시 불림
     const small = innerWidth < 768, n = Math.round(Math.min(64, Math.max(18, innerWidth * innerHeight / 28000)) * MAKE[kind][0]);
@@ -1708,17 +1715,164 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
     }
     document.body.appendChild(box);
   }
-  // 환경설정(⚙) 안에 이 기기에서만 켜고 끄는 단추
-  const err = document.getElementById('settings-error'); let btn = null;
-  if (err) {
-    const row = document.createElement('div'); row.id = 'snow-set'; row.innerHTML = '<div><p>❄️ 눈·꽃잎 날리기</p><small>이 기기에서만 켜고 끕니다</small></div><button type="button" role="switch"></button>';
-    err.parentNode.insertBefore(row, err); btn = row.querySelector('button');
-    btn.addEventListener('click', () => { on = !on; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch (e) {} label(); draw(); });
+  // ═══════════ 쌓이는 눈 ═══════════
+  // 화면 맨 아래에 조금씩 쌓이고, 마우스나 손가락이 지나가면 쓸려 나감. 휴대폰을 옆으로 기울이면 낮은 쪽으로 흘러내림.
+  // 누르기·스크롤·입력은 그대로 통과(pointer-events: none)하고, 눈이 움직일 때만 그림. 눈이 오는 테마에서만 쌓임.
+  const PKEY = 'kigl_pile', TKEY = 'kigl_tilt', get = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } }, put = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+  let pileOn = get(PKEY) !== '0';
+  const pile = (() => {
+    const CELL = 4; let cv = null, g, W = 0, H = 0, base = 0, floor = 0, n = 0, h, goal, seeds = [], bits = [], raf = 0, last = 0, calmAt = 0, tick = 0, owed = 0, fill = null, small = false, night = false;
+    let tilt = 0, aim = 0, sliding = false, from = null;
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    function size() {
+      const w = innerWidth, dpr = Math.min(2, devicePixelRatio || 1); if (!cv || !w) return;
+      if (w !== W) {
+        const old = h, on = n; W = w; small = w < 768; H = small ? 130 : 170; base = small ? 19 : 30; n = Math.ceil(W / CELL) + 1; h = new Float32Array(n); goal = new Float32Array(n);
+        const p = [r(0, 7), r(0, 7), r(0, 7)], cells = small ? 62 : 90; // 완만한 언덕 + 양쪽 구석은 조금 더 높게
+        for (let i = 0; i < n; i++) { const x = i / cells * 6.283, edge = Math.max(0, 1 - Math.min(i, n - 1 - i) / (small ? 12 : 26)); goal[i] = base * (.86 + .2 * Math.sin(x * .55 + p[0]) + .14 * Math.sin(x * 1.3 + p[1]) + .05 * Math.sin(x * 3.1 + p[2]) + .32 * edge * edge); h[i] = old ? old[Math.min(on - 1, Math.round(i / n * on))] : goal[i] * .12; }
+        seeds = Array.from({ length: Math.round(W / 26) }, () => [Math.random() * W, r(.12, .9), r(.5, 1.25)]);
+      }
+      cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.height = H + 'px'; g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      floor = Math.min(16, parseFloat(getComputedStyle(cv).getPropertyValue('--sb')) || 0); night = document.documentElement.dataset.skin === 'dark'; fill = null;
+    }
+    const at = (x) => h[clamp(Math.round(x / CELL), 0, n - 1)] + floor;
+    function paint() {
+      if (!cv) return; g.clearRect(0, 0, W, H);
+      const y = (i) => h[i] < .7 ? H + 3 : H - floor - h[i];
+      const rim = new Path2D(); rim.moveTo(-2, y(0)); rim.lineTo(0, y(0)); for (let i = 0, a = y(0), b; i < n - 1; i++, a = b) { b = y(i + 1); if (a > H && b > H) rim.lineTo((i + .5) * CELL, a); else rim.quadraticCurveTo(i * CELL, a, (i + .5) * CELL, (a + b) / 2); } rim.lineTo(W + 2, y(n - 1));
+      const body = new Path2D(rim); body.lineTo(W + 2, H + 4); body.lineTo(-2, H + 4); body.closePath();
+      if (!fill) { fill = g.createLinearGradient(0, H - floor - base * 1.5, 0, H); if (night) { fill.addColorStop(0, 'rgba(226,236,252,.94)'); fill.addColorStop(1, 'rgba(150,172,210,.94)'); } else { fill.addColorStop(0, 'rgba(255,255,255,.97)'); fill.addColorStop(.55, 'rgba(240,246,254,.97)'); fill.addColorStop(1, 'rgba(208,223,244,.97)'); } }
+      g.lineWidth = 7; g.strokeStyle = night ? 'rgba(0,0,0,.14)' : 'rgba(70,108,170,.09)'; g.stroke(rim); // 위쪽 옅은 그림자 (흐림 효과보다 훨씬 가벼움)
+      g.fillStyle = fill; g.fill(body); g.lineWidth = 1; g.strokeStyle = night ? 'rgba(255,255,255,.55)' : 'rgba(120,156,208,.6)'; g.stroke(rim);
+      g.fillStyle = night ? 'rgba(255,255,255,.5)' : 'rgba(126,164,220,.42)'; // 눈 알갱이
+      for (const [x, k, s] of seeds) { const d = at(x) - floor; if (d > 6) { g.beginPath(); g.arc(x, H - floor - d * k, s, 0, 7); g.fill(); } }
+      for (const b of bits) { g.globalAlpha = Math.min(1, b.life * 1.6); g.beginPath(); g.arc(b.x, b.y, b.r, 0, 7); g.fillStyle = night ? 'rgba(232,240,255,.95)' : b.r > 1.9 ? 'rgba(214,228,249,.98)' : 'rgba(176,203,241,.95)'; g.fill(); } g.globalAlpha = 1;
+    }
+    const puff = (x, y, vx, vy) => { if (bits.length < 170) bits.push({ x, y, vx, vy, r: r(.9, small ? 2.6 : 3.2), life: r(.7, 1.15) }); };
+    // 지나간 자리의 눈을 덜어 내서 절반은 앞으로 밀고 나머지는 흩날림
+    function brush(x, y, dir, force, reach) {
+      const R = (small ? 34 : 30) / CELL, c = x / CELL; let took = 0;
+      for (let i = Math.max(0, Math.floor(c - R)); i <= Math.min(n - 1, Math.ceil(c + R)); i++) {
+        const k = 1 - ((i - c) / R) ** 2; if (k <= 0 || y < H - floor - h[i] - reach) continue; // 눈보다 위를 지나가면 그대로
+        const t = h[i] * Math.min(.92, k * 1.25); h[i] -= t; took += t;
+      }
+      if (took < 1.5) return false;
+      const a = Math.round(c + dir * R * 1.2); if (dir) for (let j = -4; j <= 4; j++) { const i = a + j; if (i >= 0 && i < n) h[i] = Math.min(base * 2.1, h[i] + took * .4 / 25 * (5 - Math.abs(j))); }
+      for (let m = Math.min(9, 2 + took / 16); m > 0; m--) puff(x + r(-R, R) * CELL, H - floor - r(2, base), dir * r(40, 150) * force + r(-50, 50), -r(50, 190) * (.6 + force * .4));
+      return true;
+    }
+    function sweep(x, clientY, mouse) {
+      if (!cv) return; const y = clientY - (innerHeight - H), p = from; from = { x, y, t: performance.now() };
+      if (y < H - floor - base * 2.4 - 20) return;
+      const near = p && from.t - p.t < 160, dx = near ? x - p.x : 0, steps = near ? Math.min(40, Math.max(1, Math.ceil(Math.abs(dx) / 24))) : 1, force = Math.min(1.6, .5 + Math.abs(dx) / 40); let hit = false;
+      if (mouse && !near) return; // 마우스는 움직이기 시작한 뒤부터
+      for (let i = 1; i <= steps; i++) hit = brush(near ? p.x + dx * i / steps : x, near ? p.y + (y - p.y) * i / steps : y, Math.sign(dx), force, mouse ? 12 : 26) || hit;
+      if (hit) { wake(); if (api.onsweep) api.onsweep(); }
+    }
+    // 무너져 내리며 자연스러운 경사로
+    function settle() {
+      const lim = CELL * 1.05; let moved = 0;
+      for (let s = 0; s < 2; s++) for (let i = 1; i < n; i++) { const d = h[i] - h[i - 1], over = Math.abs(d) - lim; if (over > 0) { const m = over * .24 * Math.sign(d); h[i] -= m; h[i - 1] += m; moved += Math.abs(m); } }
+      return moved;
+    }
+    // 기울인 쪽으로 흘러내림. 많이 기울일수록 빠르고, 끝에 닿으면 화면 밖으로 떨어짐
+    function slide(dt) {
+      const a = Math.abs(tilt); sliding = a > (sliding ? 9 : 13); if (!sliding) return 0;
+      const s = tilt > 0 ? 1 : -1, v = clamp((a - 7) / 38, .06, 1), cells = Math.min(6, v * 150 * dt * (small ? 1 : 2)), k = Math.ceil(cells), f = cells / k; let moved = 0;
+      for (let q = 0; q < k; q++) {
+        const e = s > 0 ? n - 1 : 0; // 끝에서 떨어지는 양: 살짝 기울이면 구석에 모이고, 많이 기울이면 다 떨어짐
+        const out = h[e] * f * clamp((a - 12) / 26, .04, 1); h[e] -= out; moved += out; if (out > .5 && Math.random() < .5) puff(e * CELL - s * 3, H - floor - r(0, h[e]), s * r(20, 90), r(-20, 60));
+        for (let i = s > 0 ? n - 2 : 1; s > 0 ? i >= 0 : i < n; i -= s) { const m = Math.max(0, h[i] - .3) * f * (.8 + Math.random() * .4); h[i] -= m; h[i + s] += m; moved += m; }
+        const cap = base * 3; if (h[e] > cap) { moved += h[e] - cap; h[e] = cap; }
+      }
+      return moved / n;
+    }
+    function frame(t) {
+      raf = 0; if (!cv || document.hidden) return; const dt = clamp((t - last) / 1000, .004, .05); last = t;
+      tilt += (aim - tilt) * Math.min(1, dt * 9); const moved = slide(dt), fell = settle();
+      bits = bits.filter(b => { b.vy += 620 * dt; b.vx *= 1 - 1.6 * dt; b.x += b.vx * dt + Math.sin(tilt / 57.3) * 160 * dt; b.y += b.vy * dt; b.life -= dt; if (b.life <= 0 || b.x < -9 || b.x > W + 9) return false; if (b.vy > 0 && b.y > H - at(b.x)) { const i = clamp(Math.round(b.x / CELL), 0, n - 1); h[i] = Math.min(base * 2.1, h[i] + b.r * .5); return false; } return true; });
+      paint(); if (bits.length || moved > .01 || fell > 1.2) calmAt = t; if (t - calmAt < 250) raf = requestAnimationFrame(frame);
+    }
+    function wake() { if (cv && !raf) { last = calmAt = performance.now(); raf = requestAnimationFrame(frame); } else calmAt = performance.now(); }
+    // 새로 내려앉는 눈: 목표 높이에 가까워질수록 천천히
+    function grow() {
+      if (!cv || document.hidden) return;
+      if (!sliding) for (let q = Math.ceil(n / 24); q > 0; q--) { const c = Math.floor(Math.random() * n); for (let j = -7; j <= 7; j++) { const i = c + j; if (i >= 0 && i < n && h[i] < goal[i]) { const d = 1.05 * (1 - h[i] / goal[i]) * Math.exp(-j * j / 18); h[i] += d; owed += d / n; } } }
+      if (Math.abs(aim) > 13 || sliding) wake(); else if (!raf && owed > .12) { owed = 0; settle(); paint(); } // 눈에 띄게 쌓였을 때만 다시 그림 (다 쌓이면 거의 안 그림)
+    }
+    const mouse = (e) => { if (e.pointerType !== 'touch') sweep(e.clientX, e.clientY, true); };
+    const touch = (e) => { const t = e.touches[0]; if (e.type === 'touchstart') from = null; if (t) sweep(t.clientX, t.clientY, false); };
+    const api = {
+      onsweep: null, get on() { return !!cv; }, get heights() { return h; }, lean(deg) { aim = deg; if (Math.abs(deg) > 13 || sliding) wake(); },
+      set(want) {
+        if (want && !cv) {
+          cv = document.createElement('canvas'); cv.id = 'pile'; cv.setAttribute('aria-hidden', 'true'); document.body.appendChild(cv); document.documentElement.classList.add('has-pile'); W = 0; h = null; size(); paint();
+          document.addEventListener('pointermove', mouse, { passive: true }); document.addEventListener('touchstart', touch, { passive: true }); document.addEventListener('touchmove', touch, { passive: true }); tick = setInterval(grow, 1000);
+        } else if (!want && cv) {
+          cv.remove(); cv = null; bits = []; cancelAnimationFrame(raf); raf = 0; clearInterval(tick); document.documentElement.classList.remove('has-pile');
+          document.removeEventListener('pointermove', mouse); document.removeEventListener('touchstart', touch); document.removeEventListener('touchmove', touch);
+        } else if (cv) { size(); paint(); }
+      }
+    };
+    return api;
+  })();
+  // ── 기울이기 ── 안드로이드는 바로 되고, 아이폰과 클로드 사이트는 처음 한 번 허용이 필요함. 안 되는 기기(PC·클로드 앱)에서는 메뉴를 숨김
+  const tilt = (() => {
+    const DOE = window.DeviceOrientationEvent, hand = !!(DOE && window.matchMedia && matchMedia('(pointer: coarse)').matches), ask = DOE && (DOE.requestPermission ? DOE : window.DeviceMotionEvent && DeviceMotionEvent.requestPermission ? DeviceMotionEvent : null);
+    let on = get(TKEY), live = false, heard = 0, perm = null, state = ''; // state: ''(모름) try(신호가 오는지 보는 중) ok(됨) ask(허용 필요) no(안 됨)
+    const deg = (v) => Math.asin(Math.max(-1, Math.min(1, v))) * 57.3;
+    function turn(e) {
+      if (e.beta == null || e.gamma == null) return; if (!heard) { heard = 1; if (state === 'try') { state = 'ok'; fit(); show(); } } const b = e.beta / 57.3, c = e.gamma / 57.3, a = (screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0;
+      const x = Math.cos(b) * Math.sin(c), y = -Math.sin(b); pile.lean(deg(a === 90 ? -y : a === 270 || a === -90 ? y : a === 180 ? -x : x)); // 화면 오른쪽으로 당기는 중력
+    }
+    function listen(want) { if (want === live) return; live = want; (want ? addEventListener : removeEventListener)('deviceorientation', turn); if (!want) pile.lean(0); }
+    const fit = () => listen(state === 'try' || state === 'ok' && on !== '0' && pile.on && !document.hidden);
+    async function start() { // 누른 순간에 불러야 함 (아이폰 규칙)
+      try {
+        if (perm) { const p = await perm.request(['motion']); if ((p && (p.motion || p)) !== 'granted') { state = 'no'; return false; } } // 허용하면 화면이 한 번 새로고침됨
+        if (ask && await ask.requestPermission() !== 'granted') { state = 'no'; return false; }
+      } catch (e) { state = 'no'; return false; }
+      state = 'ok'; on = '1'; put(TKEY, '1'); fit(); return true;
+    }
+    async function init() {
+      if (!hand) { state = 'no'; return; }
+      if (window.claude && window.claude.use && !window.KG) {
+        try { perm = await window.claude.use('permissions'); const s = perm ? await perm.state('motion') : 'no'; if (s === 'prompt') { state = 'ask'; show(); return; } if (s !== 'granted') { state = 'no'; return; } perm = null; } catch (e) { state = 'no'; return; }
+      }
+      probe();
+    }
+    function probe() {
+      if (document.hidden) { document.addEventListener('visibilitychange', probe, { once: true }); return; }
+      state = 'try'; fit(); // 안드로이드는 묻지 않아도 신호가 옴. 1.5초 안에 안 오면 허용이 필요한 아이폰이거나 안 되는 기기
+      setTimeout(() => {
+        if (state !== 'try') return; state = ask ? 'ask' : 'no'; fit(); show();
+        if (state === 'ask' && on === '1') document.addEventListener('touchend', () => { if (state === 'ask') start().then(show); }, { once: true, passive: true }); // 전에 켠 아이폰은 첫 터치 때 이어서 켜짐
+      }, 1500);
+    }
+    return { init, fit, start, get state() { return state; }, get on() { return state === 'ok' && on !== '0'; }, flip(v) { on = v ? '1' : '0'; put(TKEY, on); fit(); } };
+  })();
+  // 환경설정(⚙) 안에 이 기기에서만 켜고 끄는 단추들
+  const err = document.getElementById('settings-error'), rows = [];
+  function addRow(id, title, small, seen, isOn, flip) {
+    if (!err) return; const row = document.createElement('div'); row.id = id; row.className = 'snow-set'; row.innerHTML = `<div><p>${title}</p><small>${small}</small></div><button type="button" role="switch"></button>`;
+    err.parentNode.insertBefore(row, err); const btn = row.querySelector('button'), note = row.querySelector('small'); rows.push(() => { row.hidden = !seen(); const v = isOn(); btn.textContent = v ? '켜짐' : '꺼짐'; btn.setAttribute('aria-checked', String(v)); });
+    btn.addEventListener('click', async () => { const msg = await flip(!isOn()); if (msg) note.textContent = msg; show(); });
   }
-  function label() { if (btn) { btn.textContent = on ? '켜짐' : '꺼짐'; btn.setAttribute('aria-checked', String(on)); } }
-  label(); draw();
+  function show() { rows.forEach(f => f()); }
+  const snowing = () => on && kindNow() === 'snow';
+  addRow('snow-set', '❄️ 눈·꽃잎 날리기', '이 기기에서만 켜고 끕니다', () => true, () => on, (v) => { on = v; try { localStorage.setItem(KEY, on ? '1' : '0'); } catch (e) {} draw(); });
+  addRow('pile-set', '⛄ 눈 쌓이기', '마우스나 손가락으로 쓸어 보세요', snowing, () => pileOn, (v) => { pileOn = v; put(PKEY, v ? '1' : '0'); draw(); });
+  addRow('tilt-set', '📱 기울이면 눈 흘러내리기', '휴대폰을 옆으로 기울여 보세요', () => snowing() && pileOn && (tilt.state === 'ok' || tilt.state === 'ask'), () => tilt.on, async (v) => { if (v && tilt.state === 'ask') { if (!await tilt.start()) toastNo(); } else tilt.flip(v); });
+  // 허용이 필요한 휴대폰: 눈을 처음 쓸었을 때 한 번만 물어봄
+  let bar = null; const closeBar = () => { if (bar) { bar.remove(); bar = null; } }, toastNo = () => sayBar('이 휴대폰에서는 기울이기를 쓸 수 없어요', null);
+  function sayBar(text, act) {
+    closeBar(); bar = document.createElement('div'); bar.id = 'tilt-ask'; bar.innerHTML = '<span></span>' + (act ? '<button type="button">켜기</button>' : '') + '<button type="button" aria-label="닫기">✕</button>'; bar.firstChild.textContent = text; const b = bar.querySelectorAll('button');
+    if (act) b[0].addEventListener('click', act); b[b.length - 1].addEventListener('click', closeBar); document.body.appendChild(bar); const me = bar; setTimeout(() => { if (bar === me) closeBar(); }, act ? 10000 : 4000);
+  }
+  pile.onsweep = () => { if (tilt.state !== 'ask' || get('kigl_tilt_ask')) return; put('kigl_tilt_ask', '1'); sayBar('📱 휴대폰을 기울이면 눈이 흘러내려요', async () => { closeBar(); if (!await tilt.start()) toastNo(); show(); }); };
+  draw(); show(); tilt.init();
   if (calm && calm.addEventListener) calm.addEventListener('change', draw);
-  window.addEventListener('kigl-skin', draw);
+  window.addEventListener('kigl-skin', () => { draw(); show(); }); window.addEventListener('hashchange', () => setTimeout(draw, 0)); document.addEventListener('visibilitychange', () => tilt.fit());
   window.addEventListener('resize', () => { clearTimeout(timer); timer = setTimeout(draw, 300); });
   setInterval(draw, 600000); // 하루 종일 켜 두는 PC도 날짜가 지나면 그치게
 })();
@@ -3876,7 +4030,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
   }
 
   // ---------- 화면 코드 버전 (고칠 때마다 올림) ----------
-  var APP_BUILD = 41;
+  var APP_BUILD = 42;
   function tryAutoReload() { // 사진 올리는 중·입력 중이 아닐 때만, 10분에 한 번까지
     if (!S.outdated) return;
     let last = 0; try { last = Number(localStorage.getItem('kigl-reload-at') || 0); } catch (e) {}
