@@ -4030,9 +4030,10 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
   }
 
   // ---------- 화면 코드 버전 (고칠 때마다 올림) ----------
-  var APP_BUILD = 42;
+  var APP_BUILD = 43;
   function tryAutoReload() { // 사진 올리는 중·입력 중이 아닐 때만, 10분에 한 번까지
     if (!S.outdated) return;
+    if (!window.KG) { clearTimeout(S.tellT); S.tellT = setTimeout(() => { const bar = $('update-bar'); if (bar) bar.hidden = !S.outdated; }, 60000); return; } // 클로드 사이트는 클로드 화면이 몇 초 안에 직접 바꿔 끼움. 1분 뒤에도 그대로일 때만 안내
     let last = 0; try { last = Number(localStorage.getItem('kigl-reload-at') || 0); } catch (e) {}
     const a = document.activeElement;
     const busy = (S.uploading > 0) || busyPicking() || (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.type !== 'search');
@@ -4040,7 +4041,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
     try { localStorage.setItem('kigl-reload-at', String(Date.now())); } catch (e) {}
     try { location.reload(); } catch (e) {}
   }
-  { const b = $('update-reload'); if (b) b.addEventListener('click', () => { try { localStorage.setItem('kigl-reload-at', String(Date.now())); } catch (e) {} try { location.reload(); } catch (e) {} }); }
+  { const b = $('update-reload'); if (b && !window.KG) b.hidden = true; else if (b) b.addEventListener('click', () => { try { localStorage.setItem('kigl-reload-at', String(Date.now())); } catch (e) {} try { location.reload(); } catch (e) {} }); }
   { const si = $('shoot-input'); if (si) si.addEventListener('change', () => { const fs = Array.from(si.files || []); si.value = ''; S.pickingAt = 0; fs.forEach(f => shootAdd(f)); });
     if (si) si.addEventListener('click', () => { S.pickingAt = Date.now(); });
     const sd = $('shoot-done'); if (sd) sd.addEventListener('click', () => finishShoot()); }
@@ -4130,7 +4131,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
       const old = Number(c.minBuild || 0) > APP_BUILD;
       if (old === !!S.outdated) return;
       S.outdated = old;
-      const bar = $('update-bar'); if (bar) bar.hidden = !old;
+      const bar = $('update-bar'); if (bar) bar.hidden = !old || !window.KG;
       if (old) setTimeout(tryAutoReload, 3000);
     }, () => {});
     db.doc('config/sheet').onSnapshot((d) => {
