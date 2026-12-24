@@ -2109,8 +2109,8 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
           upBar('ok', `✔ [${pn(n)}] ${label} ${ok.length}장 저장 · 이어서 찍을 수 있습니다`, 1, 1);
           return;
         }
+        queueBackup(input, scope, key, n, ok, bid); // 사진이 저장되면 바로 백업 줄·알림부터 (뒤로 미루면 폰 화면을 닫았을 때 빠질 수 있음)
         try { await mirrorLegacy(scope, key, field, ok, base.by); } catch (er) { console.warn('기존 사진 목록 반영 실패', er && er.code); }
-        queueBackup(input, scope, key, n, ok);
         autoCompleteOnWorkPhoto(scope, key, n);
         if (scope === 'dash' && S.items[key]) { // 접수 내역(엑셀·검색)에도 사진·올린 사람 반영
           const it = S.items[key]; const arr = [...(it[field] || [])]; ok.forEach(id => { if (!arr.includes(id)) arr.push(id); });
@@ -3870,7 +3870,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
   }
 
   // ---------- 화면 코드 버전 (고칠 때마다 올림) ----------
-  var APP_BUILD = 39;
+  var APP_BUILD = 40;
   function tryAutoReload() { // 사진 올리는 중·입력 중이 아닐 때만, 10분에 한 번까지
     if (!S.outdated) return;
     let last = 0; try { last = Number(localStorage.getItem('kigl-reload-at') || 0); } catch (e) {}
@@ -4554,11 +4554,11 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
   const DRIVE = 'Google Drive';
   const BACKUP_ROOT = '1b836RwZGteX_Q52aisgsPBfwNhaSu0wl';
   let backupJobs = [], backupRunning = false, driveBlocked = null;
-  function queueBackup(input, scope, key, n, ids) {
+  function queueBackup(input, scope, key, n, ids, bid) {
     if (!S.db || !ids.length) return;
     const date = scope === 'dash' ? kstDate().replace(/-/g, '.') : (((parseKey(key) || {}).tab || '').match(/^\d{4}\.\d{2}\.\d{2}$/) ? parseKey(key).tab : kstDate().replace(/-/g, '.'));
     const label = (input.dataset.label || key).replace(/[\\/:*?"<>|\n\r]+/g, '_').slice(0, 60);
-    S.db.collection('photo_backup').add({ ids, done: [], fails: {}, date, label, slot: Number(n), at: Date.now() }).catch(() => {});
+    S.db.collection('photo_backup').add({ ids, done: [], fails: {}, date, label, slot: Number(n), at: Date.now(), ...(bid ? { set: bid } : {}) }).catch(() => {});
     // 담당자 디스코드 알림용: 사진을 올린 휴대폰에는 구글 연결이 없을 수 있어 db에 남기고, 사무실 PC가 로그 파일 '사진알림' 탭으로 옮김
     const info = photoInfo(scope, key);
     const src = scope === 'dash' ? S.items[key] : scope === 'late' ? S.late[key] : stFor(key);
@@ -4677,6 +4677,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
         if (changed) {
           const remaining = job.ids.filter(id => !done.includes(id) && (fails[id] || 0) < 3);
           job.done = done; job.fails = fails; if (!remaining.length) backupJobs = backupJobs.filter(j => j.id !== job.id); // 목록이 늦게 바뀌어도 같은 사진을 두 번 올리지 않게
+          if (!remaining.length && !window.KG) { const set = job.set || (((PS && PS.all) || []).find(d => (d.ids || []).includes(job.ids[0])) || {}).id; if (set) try { await S.db.doc('photo_sets/' + set).update({ bk: done }); } catch (e) {} } // 사진 묶음에 '드라이브에 있음' 표시 (sweepBackup이 봄)
           try { if (!remaining.length) await S.db.doc('photo_backup/' + job.id).delete(); else await S.db.doc('photo_backup/' + job.id).update({ done, fails }); } catch (e) {}
         }
         if (stop) throw stop; if (late()) { again = true; break; }
@@ -4688,6 +4689,25 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
     } finally { backupRunning = false; if (again) setTimeout(runBackup, 1500); } // 밀린 사진이 많으면 쉬지 않고 이어서
   }
   setInterval(() => { if (backupJobs.length) runBackup(); }, 120000);
+  // 백업 줄에 못 들어간 사진 찾기: 사진을 올리자마자 폰 화면을 닫으면 백업 줄에 안 적히는 일이 있었음 (12/22·23에 4장). 30분마다 한 번 봐서 줄에 넣음
+  const BK_SINCE = 1798104600000; // 12/24 18:30 이전 사진은 드라이브와 직접 대조해 모두 확인함
+  async function sweepBackup() {
+    if (window.KG || S.outdated || !isDesk() || !S.db || !S.mcp || driveBlocked) return;
+    try {
+      const lock = await S.db.doc('maintenance/backup_sweep_lock').acquire({ holder: BK_ID, ttlMs: 600000 }); if (!lock.acquired) return;
+      const [sets, jobs] = await Promise.all([S.db.collection('photo_sets').where('at', '>', Math.max(BK_SINCE, Date.now() - 6 * 86400000)).limit(1000).get(), S.db.collection('photo_backup').limit(1000).get()]);
+      if ([sets, jobs].some(q => q.metadata && q.metadata.fromCache)) return; // 서버에서 확인된 값으로만
+      const inLine = new Set(jobs.docs.flatMap(d => [d.data().set, ...(d.data().ids || [])]));
+      for (const d of sets.docs) {
+        const b = d.data(), bk = Array.isArray(b.bk) ? b.bk : [], ids = (b.ids || []).filter(Boolean);
+        if (Date.now() - (b.upd || b.at) < 900000 || (b.bkn || 0) >= 5 || inLine.has(d.id) || ids.every(id => bk.includes(id) || inLine.has(id))) continue;
+        const date = /^\d{4}\.\d{2}\.\d{2}$/.test(b.tab || '') ? b.tab : new Date(b.at + 9 * 3600000).toISOString().slice(0, 10).replace(/-/g, '.');
+        await S.db.doc('photo_sets/' + d.id).update({ bkn: (b.bkn || 0) + 1 });
+        await S.db.collection('photo_backup').add({ ids, done: bk, fails: {}, date, label: String(b.label || b.ident || b.key || '').replace(/[\\/:*?"<>|\n\r]+/g, '_').slice(0, 60), slot: Number(b.slot), at: Date.now(), set: d.id });
+      }
+    } catch (e) { console.warn('백업 빠진 사진 확인 실패', e && e.code); }
+  }
+  setTimeout(sweepBackup, 90000); setInterval(sweepBackup, 1800000);
 
   // ---------- 7일 지난 사진 자동 삭제 ----------
   // 삭제 권한이 있는 사람(편집자·소유자, 또는 본인이 올린 사진)이 페이지를 열면 실행됩니다.
