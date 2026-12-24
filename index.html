@@ -2550,8 +2550,8 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
   // (실시간 연결이 느려지거나 다른 PC 화면이 백그라운드라도, 보고 있는 화면은 바로 뜨게)
   function dashVisible() { return !mobileMode && !kioskOnly && document.visibilityState === 'visible' && $('tab-dashboard') && !$('tab-dashboard').hidden; }
   let fastBusy = false;
-  async function dashFastPoll() {
-    if (fastBusy || !dashVisible() || !S.db || !S.itemsLoaded) return;
+  async function dashFastPoll(bg) {
+    if (fastBusy || (!bg && !dashVisible()) || !S.db || !S.itemsLoaded) return;
     fastBusy = true;
     try {
       const d = kstDate(); const start = Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) - 9 * 3600 * 1000;
@@ -3870,7 +3870,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
   }
 
   // ---------- 화면 코드 버전 (고칠 때마다 올림) ----------
-  var APP_BUILD = 38;
+  var APP_BUILD = 39;
   function tryAutoReload() { // 사진 올리는 중·입력 중이 아닐 때만, 10분에 한 번까지
     if (!S.outdated) return;
     let last = 0; try { last = Number(localStorage.getItem('kigl-reload-at') || 0); } catch (e) {}
@@ -4590,7 +4590,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
         if (g) { g.count += j.count || 0; g.ids.push(j.id); } else groups.push({ ...j, count: j.count || 0, ids: [j.id] });
       }
       for (const g of groups) {
-        for (const id of g.ids) { try { await S.db.doc('photo_notify/' + id).delete(); } catch (e) {} }
+        notifyJobs = notifyJobs.filter(j => !g.ids.includes(j.id)); for (const id of g.ids) { try { await S.db.doc('photo_notify/' + id).delete(); } catch (e) {} }
         if (Date.now() - (g.at || 0) > 6 * 3600 * 1000) continue; // 너무 오래된 건 알림 생략
         try {
           await S.mcp.callTool(SHEETS, 'append_values', { spreadsheetId: KIOSK_LOG_SHEET_ID, range: "'사진알림'!A1",
@@ -4613,7 +4613,8 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
     if (folderMemo[date]) return folderMemo[date];
     const ref = S.db.doc('config/photo_backup');
     // 서버에서 확인된 값으로 읽음 (옛 저장본으로 읽으면 날짜 폴더를 백업할 때마다 새로 만들던 문제)
-    const snap = await snapOnce(ref, 15000);
+    let snap = null; if (document.hidden) { try { const g = await ref.get(); if (!(g.metadata && g.metadata.fromCache)) snap = g; } catch (e) {} } // 탭이 뒤에 있으면 실시간 연결이 쉬므로 직접 읽음
+    if (!snap) snap = await snapOnce(ref, 15000);
     const folders = (snap && snap.exists && (snap.data() || {}).folders) || {};
     if (folders[date]) return (folderMemo[date] = folders[date]);
     const res = await S.mcp.callTool(DRIVE, 'create_file', { title: date, contentMimeType: 'application/vnd.google-apps.folder', parentId: BACKUP_ROOT });
@@ -4675,6 +4676,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
         if (okCount) for (const [j, id] of unsure.splice(0)) { if (j === job) fails[id] = (fails[id] || 0) + 1; else { const f = { ...(j.fails || {}), [id]: ((j.fails || {})[id] || 0) + 1 }; j.fails = f; try { await S.db.doc('photo_backup/' + j.id).update({ fails: f }); } catch (e) {} } }
         if (changed) {
           const remaining = job.ids.filter(id => !done.includes(id) && (fails[id] || 0) < 3);
+          job.done = done; job.fails = fails; if (!remaining.length) backupJobs = backupJobs.filter(j => j.id !== job.id); // 목록이 늦게 바뀌어도 같은 사진을 두 번 올리지 않게
           try { if (!remaining.length) await S.db.doc('photo_backup/' + job.id).delete(); else await S.db.doc('photo_backup/' + job.id).update({ done, fails }); } catch (e) {}
         }
         if (stop) throw stop; if (late()) { again = true; break; }
@@ -4842,7 +4844,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
     // ---- 받기 ----
     function start(r) {
       if (!S.db) { setTimeout(() => start(r), 1000); return; }
-      S.db.collection(r.coll).orderBy('at', 'desc').limit(LIVE).onSnapshot((snap) => {
+      const q = S.db.collection(r.coll).orderBy('at', 'desc').limit(LIVE), on = (snap) => {
         r.live = snap.docs.map(d => norm(d.id, d.data())).filter(Boolean).sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : 1));
         r.live.forEach(m => { const p = r.out.get(m.id); if (p && p.ok) r.out.delete(m.id); });
         if (!r.ready && snap.metadata.fromCache) { refresh(); return; }
@@ -4852,8 +4854,10 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
         if (first) { r.seen = loadSeen(r); hello(r); if (r === R && (TEST || location.hash === '#chat' || byLink != null)) fromLink(r.i); }
         else if (fresh.length) arrived(r, fresh);
         refresh();
-      }, () => { r.dead = '대화방 연결이 끊겼어요. 화면을 새로고침해 주세요.'; refresh(); });
+      };
+      q.onSnapshot(on, () => { r.dead = '대화방 연결이 끊겼어요. 화면을 새로고침해 주세요.'; refresh(); }); r.poll = async () => on(await q.get());
     }
+    S.chatPoll = async () => { for (const r of rooms) if (r.ready && r.poll) await r.poll(); }; // 탭이 뒤에 있을 때 직접 읽기
     const quiet = () => kioskOnly || (!mobileMode && !$('tab-kiosk').hidden); // 기사님이 보는 키오스크 화면에는 대화 알림을 띄우지 않음
     const called = (r, l) => l.filter(r.alert === 'off' ? isDirect : isMe); // 알림을 끈 방에서는 '@전체'도 조용히
     function arrived(r, l) {
@@ -5110,13 +5114,15 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
         if (!(await S.db.doc('maintenance/chat_notify_lock').acquire({ holder: TAB, ttlMs: 30000 })).acquired) return;
         const l = jobs.slice(0, 20), on = l.filter(j => Date.now() - j.at < DC_OLD); // 너무 오래된 글은 알리지 않음
         if (on.length) await logOut(on);
-        for (const j of l) { try { await S.db.doc(DC + '/' + j.id).delete(); } catch (e) {} }
+        jobs = jobs.filter(j => !l.includes(j)); for (const j of l) { try { await S.db.doc(DC + '/' + j.id).delete(); } catch (e) {} }
       } catch (e) { console.warn('대화 알림 기록 실패', e && e.code); }
       finally { relaying = false; if (jobs.length) relaySoon(20000); }
     }
     (function watchJobs() {
       if (!S.db) { setTimeout(watchJobs, 1000); return; } if (!isDesk()) return;
-      S.db.collection(DC).onSnapshot((s) => { jobs = s.docs.map(d => ({ ...d.data(), id: d.id })).filter(j => rooms[j.r] && j.by && j.at).sort((a, b) => a.at - b.at); if (jobs.length && !s.metadata.fromCache) relaySoon(1500); }, () => {});
+      const take = (s) => { jobs = s.docs.map(d => ({ ...d.data(), id: d.id })).filter(j => rooms[j.r] && j.by && j.at).sort((a, b) => a.at - b.at); };
+      S.db.collection(DC).onSnapshot((s) => { take(s); if (jobs.length && !s.metadata.fromCache) relaySoon(1500); }, () => {});
+      S.chatRelay = async () => { if (relaying) return; const s = await S.db.collection(DC).get(); if (s.metadata && s.metadata.fromCache) return; take(s); await relay(); };
     })();
 
     // ---- 이전 대화 · 삭제 · 사진 보기 ----
@@ -5169,6 +5175,31 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
     setTimeout(prune, 90000); setInterval(prune, 6 * 3600000);
     setInterval(() => { if (S.outdated && document.activeElement === ta && !ta.value.trim()) ta.blur(); if (open && kioskOnly) hide(true); }, 30000); // 새 버전이 나왔을 때 대화창 때문에 새로고침이 미뤄지지 않게
     rooms.forEach(start);
+  })();
+
+  // ═══════════ 이 탭이 뒤에 있을 때 ═══════════
+  // 다른 탭을 본 지 몇 분이 지나면 실시간 연결이 쉬어서, 이 탭을 다시 볼 때까지 새 대화·확인이 들어오지 않고 디스코드 알림도 밀렸음 (12/24 확인).
+  // 그동안은 40초마다 직접 읽어 옴: 대화방 알림은 모든 PC, 디스코드로 넘기는 일은 구글이 연결된 PC만. 깃허브 사이트는 원래 뒤에서도 계속 받아서 필요 없음.
+  if (!window.KG) (() => {
+    let since = document.hidden ? Date.now() : 0, busy = false, n = 0;
+    document.addEventListener('visibilitychange', () => { since = document.hidden ? Date.now() : 0; });
+    const list = async (name) => { const s = await S.db.collection(name).get(); return s.metadata && s.metadata.fromCache ? null : s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.at || 0) - (b.at || 0)); };
+    const go = async (f) => { try { if (f) await f(); } catch (e) {} }; // 하나가 안 돼도 나머지는 계속
+    async function tick() {
+      if (busy || !since || Date.now() - since < 90000 || mobileMode || kioskOnly || !S.db || !S.itemsLoaded) return;
+      busy = true; n++;
+      try {
+        if (n % 4 === 1) await go(async () => { const d = await S.db.doc('config/app').get(); if (d.exists && Number((d.data() || {}).minBuild || 0) > APP_BUILD && !S.outdated) { S.outdated = true; tryAutoReload(); } });
+        if (S.outdated) return;
+        await go(S.chatPoll); if (!S.mcp) return;
+        await go(relayQrSubmissions); await go(() => dashFastPoll(true)); await go(syncConfirmToLog); queueStatusSync();
+        await go(async () => { const l = await list('photo_notify'); if (l && !notifyRunning) { notifyJobs = l; await runPhotoNotify(); } });
+        await go(S.chatRelay);
+        if (n % 5 === 0) await go(async () => { const l = await list('photo_backup'); if (l && !backupRunning) { backupJobs = l; runBackup(); } });
+      } finally { busy = false; }
+    }
+    try { const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(1), 40000)'], { type: 'text/javascript' }))); w.onmessage = tick; w.onerror = () => setInterval(tick, 40000); } // 뒤에 있는 탭에서도 시계가 느려지지 않는 방법
+    catch (e) { setInterval(tick, 40000); }
   })();
 
   boot();
