@@ -3870,7 +3870,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
   }
 
   // ---------- 화면 코드 버전 (고칠 때마다 올림) ----------
-  var APP_BUILD = 36;
+  var APP_BUILD = 37;
   function tryAutoReload() { // 사진 올리는 중·입력 중이 아닐 때만, 10분에 한 번까지
     if (!S.outdated) return;
     let last = 0; try { last = Number(localStorage.getItem('kigl-reload-at') || 0); } catch (e) {}
@@ -4767,6 +4767,8 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
     const mkRoom = (i, name, coll, k) => { const b = ls.get('bell' + k); return { i, name, k, coll: coll + (TEST ? '_test' : ''), live: [], older: [], known: new Set(), out: new Map() /* 보내는 중이거나 실패한 글 */, att: [], ready: false, dead: '', noMore: false, loading: false, divider: '', jump: [], seen: null, sig: '', last: '', alert: b === '0' ? 'mute' : b === 'off' ? 'off' : 'all' }; };
     const rooms = [mkRoom(0, '전체방', 'chat', ''), mkRoom(1, '고내팀방', 'chat_gn', '_gn')];
     let R = rooms[ls.get('room') === '1' ? 1 : 0], open = false, pushed = false, after = null; // R = 지금 보는 방
+    const LINKS = { '#chat-all': 0, '#chat-gn': 1 }; // 디스코드 알림의 '대화방 열기'가 여는 주소
+    let byLink = LINKS[location.hash]; if (byLink != null) R = rooms[byLink];
     const local = new Map(); // 이 기기에서 방금 올린 사진은 다시 내려받지 않고 바로 보여 줌
     const purl = (id) => local.get(id) || (window.blobSrc ? window.blobSrc(id) : '/_blob/' + encodeURIComponent(id));
     const me = () => { const w = myWorker(); return ls.get('name') || (window.KG && window.KG.session && window.KG.session.name) || (w && w !== '관리자' ? w : '') || ''; };
@@ -4825,7 +4827,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
         r.dead = ''; const first = !r.ready; r.ready = true;
         const fresh = first ? [] : r.live.filter(m => !r.known.has(m.id) && !m.del && m.by !== me() && (isMe(m) || m.at > Date.now() - 600000));
         r.live.forEach(m => r.known.add(m.id));
-        if (first) { r.seen = loadSeen(r); hello(r); if (r === R && (TEST || location.hash === '#chat')) show(); }
+        if (first) { r.seen = loadSeen(r); hello(r); if (r === R && (TEST || location.hash === '#chat' || byLink != null)) fromLink(r.i); }
         else if (fresh.length) arrived(r, fresh);
         refresh();
       }, () => { r.dead = '대화방 연결이 끊겼어요. 화면을 새로고침해 주세요.'; refresh(); });
@@ -4961,12 +4963,13 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
       if (mobileMode && location.hash !== '#chat') { try { location.hash = 'chat'; pushed = true; } catch (e) {} } // 휴대폰 '뒤로' 단추로 대화방만 닫히게
       enter(id);
     }
+    function fromLink(i) { if (LINKS[location.hash] != null) { try { history.replaceState(null, '', '#'); } catch (e) {} } byLink = null; show(undefined, i); } // 주소를 비워 두어야 휴대폰 '뒤로'로 닫힘
     function hide(byBack) {
       if (!open) return; open = false; box.hidden = true; who.hidden = true; view.hidden = true; R.divider = ''; R.jump = []; menuOff(); bellMenu(false); document.documentElement.classList.remove('chat-on');
       if (pushed) { pushed = false; if (!byBack && location.hash === '#chat') { try { history.back(); } catch (e) {} } } else if (location.hash === '#chat') { try { history.replaceState(null, '', '#'); } catch (e) {} }
       badge();
     }
-    window.addEventListener('hashchange', () => { if (open && (kioskOnly || (pushed && location.hash !== '#chat'))) hide(true); });
+    window.addEventListener('hashchange', () => { const i = LINKS[location.hash]; if (i != null && !kioskOnly && rooms[i].ready) { fromLink(i); return; } if (open && (kioskOnly || (pushed && location.hash !== '#chat'))) hide(true); });
     window.addEventListener('resize', () => { if (open) layout(); });
     window.addEventListener('focus', () => refresh()); document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
     window.addEventListener('storage', (e) => { // 같은 PC의 다른 탭에서 읽거나 바꾼 것 따라가기
@@ -5049,7 +5052,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
         }
         const d = { by: p.by, at: p.at }; if (p.x) d.x = p.x; if (p.ph.length) d.ph = p.ph; if (p.men.length) d.men = p.men; if (p.all) d.all = true;
         for (let n = 0; ; n++) { try { await S.db.doc(r.coll + '/' + p.id).set(d); break; } catch (e) { if (n > 2 || !e || !['unavailable', 'resource_exhausted', 'busy'].includes(e.code)) throw e; await sleep(800 * (n + 1) + Math.random() * 400); } }
-        p.ok = true; r.known.add(p.id); if (r.live.some(m => m.id === p.id)) r.out.delete(p.id); else setTimeout(() => { r.out.delete(p.id); refresh(); }, 10000);
+        p.ok = true; toDiscord(r, p); r.known.add(p.id); if (r.live.some(m => m.id === p.id)) r.out.delete(p.id); else setTimeout(() => { r.out.delete(p.id); refresh(); }, 10000);
       } catch (e) { p.err = why(e); if (!open || r !== R) toast(r.name + ': ' + p.err); }
       refresh();
     }
@@ -5060,6 +5063,39 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
     ta.addEventListener('paste', (e) => { const c = e.clipboardData, f = pics(c && c.files); if (!f.length || !S.assets || c.getData('text/plain')) return; e.preventDefault(); R.att = R.att.concat(f).slice(0, 10); strip(); }); // 캡처한 화면 붙여넣기 (엑셀 칸 복사는 글자로)
     box.addEventListener('dragover', (e) => { if (S.assets && e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
     box.addEventListener('drop', (e) => { const f = pics(e.dataTransfer && e.dataTransfer.files); if (!f.length || !S.assets) return; e.preventDefault(); R.att = R.att.concat(f).slice(0, 10); strip(); ta.focus(); });
+
+    // ---- 디스코드로도 알리기 ----
+    // 보낸 글을 접수 로그 파일의 '대화알림' 탭에 한 줄 적으면, 접수 알림을 보내는 스크립트가 1분 안에 전체방 → '일반', 고내팀방 → '고내방' 채널로 보냄.
+    // 구글 연결이 없는 휴대폰은 chat_notify에 남기고 켜져 있는 사무실 PC가 대신 적음 (사진 알림과 같은 방식). 혹시 두 번 적혀도 스크립트가 글ID로 걸러 냄.
+    const DC = 'chat_notify' + (TEST ? '_test' : ''), DC_OLD = 2 * 3600000, TAB = 'cn-' + newId();
+    let jobs = [], relaying = false, relayT = null, rest = 0;
+    const canLog = () => !!S.mcp && Date.now() >= rest && (isDesk() || (!!window.KG && !kioskOnly && !S.outdated)); // 깃허브 사이트는 서버가 적어 주므로 휴대폰에서도 바로 됨
+    async function logOut(l) {
+      const kst = (t) => new Date(t + 32400000).toISOString().slice(0, 19).replace('T', ' '), text = (v) => v ? "'" + v : ''; // 앞의 ' = 숫자나 수식으로 바뀌지 않게 글자 그대로
+      try { await Promise.race([S.mcp.callTool(SHEETS, 'append_values', { spreadsheetId: KIOSK_LOG_SHEET_ID, range: "'대화알림'!A1", values: l.map(j => [kst(j.at), rooms[j.r].name, text(j.by), text(j.x), j.ph || 0, j.id, window.KG ? '깃허브' : '클로드', TEST ? '점검' : '', '']) }), sleep(25000).then(() => { throw { code: 'timeout' }; })]); }
+      catch (e) { rest = Date.now() + (/not_|denied|disabled|removed|revoked/.test((e && e.code) || '') ? 600000 : 40000); throw e; } // 구글 연결이 안 되는 PC는 잠시 쉬고 다른 PC에 맡김
+    }
+    async function toDiscord(r, p) {
+      const j = { id: p.id, r: r.i, by: p.by, x: p.x.slice(0, 1500), ph: p.ph.length, at: p.at };
+      if (canLog()) { try { await logOut([j]); return; } catch (e) {} }
+      try { await S.db.doc(DC + '/' + j.id).set(j); } catch (e) {}
+    }
+    const relaySoon = (ms) => { clearTimeout(relayT); relayT = setTimeout(relay, ms); };
+    async function relay() {
+      if (relaying || !jobs.length || !isDesk()) return; if (!canLog()) { relaySoon(60000); return; }
+      relaying = true;
+      try {
+        if (!(await S.db.doc('maintenance/chat_notify_lock').acquire({ holder: TAB, ttlMs: 30000 })).acquired) return;
+        const l = jobs.slice(0, 20), on = l.filter(j => Date.now() - j.at < DC_OLD); // 너무 오래된 글은 알리지 않음
+        if (on.length) await logOut(on);
+        for (const j of l) { try { await S.db.doc(DC + '/' + j.id).delete(); } catch (e) {} }
+      } catch (e) { console.warn('대화 알림 기록 실패', e && e.code); }
+      finally { relaying = false; if (jobs.length) relaySoon(20000); }
+    }
+    (function watchJobs() {
+      if (!S.db) { setTimeout(watchJobs, 1000); return; } if (!isDesk()) return;
+      S.db.collection(DC).onSnapshot((s) => { jobs = s.docs.map(d => ({ ...d.data(), id: d.id })).filter(j => rooms[j.r] && j.by && j.at).sort((a, b) => a.at - b.at); if (jobs.length && !s.metadata.fromCache) relaySoon(1500); }, () => {});
+    })();
 
     // ---- 이전 대화 · 삭제 · 사진 보기 ----
     async function loadOlder() {
