@@ -979,7 +979,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
         <label class="block"><span class="text-xs font-bold text-slate-500">수량</span><input id="op-qty" type="number" min="1" inputmode="numeric" class="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2.5 font-bold tnum" placeholder="숫자만"></label>
       </div>
       <label class="block"><span class="text-xs font-bold text-slate-500">비고 (선택 · 비우면 예정표 비고를 가져옵니다)</span><input id="op-note" class="mt-1 w-full border border-slate-300 rounded-lg px-3 py-2.5" placeholder="오퍼레이터 입력칸"></label>
-      <label class="op-gn"><input type="checkbox" id="op-gn">고내팀 건 <small>체크하면 음영으로 표시됩니다</small></label>
+      <label class="op-gn"><input type="checkbox" id="op-gn">고내팀 건 <small>체크하면 음영으로 표시되고, 디스코드 고내방에도 알림이 갑니다</small></label>
       <p id="op-match" class="text-xs font-bold text-slate-500 min-h-[1rem]"></p>
       <p id="op-error" class="hidden text-red-600 font-black text-sm" role="alert"></p>
       <button id="op-submit" class="w-full bg-slate-900 hover:bg-slate-800 text-white font-black py-3.5 rounded-xl text-base">오퍼 접수하기</button>
@@ -2488,7 +2488,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
           <td class="py-3.5 px-3 text-center"><button data-delrow="${k}" class="bg-red-50 text-red-600 p-1.5 rounded-lg" aria-label="접수 삭제"><i data-lucide="trash-2" class="w-4 h-4"></i></button></td>
           <td class="py-3.5 px-4 text-center"><span class="${out ? 'text-amber-500' : 'text-blue-600'} font-bold">${esc(it.workType || '하차(입고)')}</span>${it.gn && !it.pending ? '<b class="gn-tag">고내</b>' : ''}</td>
           <td class="py-3.5 px-4 text-slate-500 tnum">${esc(it.timeStr || '-')}</td>
-          <td class="py-3.5 px-4"><input id="m-${k}" type="text" value="${esc(it.manager)}" data-field="manager" class="w-full bg-slate-50 border rounded px-2.5 py-1.5 text-xs font-bold">${it.pending ? `<div class="cf2"><label class="nblink flex items-center gap-1.5 border-2 rounded-lg px-2 py-1 cursor-pointer text-[11px] font-black whitespace-nowrap text-red-700" title="야드팀 건으로 확인합니다. 디스코드 알림이 가고 현장 화면에 뜹니다"><input type="checkbox" data-confirm="${k}" class="w-4 h-4 accent-red-600 cursor-pointer">확인</label><label class="nblink flex items-center gap-1.5 border-2 rounded-lg px-2 py-1 cursor-pointer text-[11px] font-black whitespace-nowrap cf-g" title="고내팀 건으로 확인합니다. 음영이 표시되고 디스코드 알림이 가고 현장 화면에 뜹니다"><input type="checkbox" data-confirm="${k}" data-team="gn" class="cursor-pointer">고내</label></div>` : `<label class="gn-sw" title="고내팀 건이면 체크, 야드팀 건이면 해제"><input type="checkbox" data-gn="${k}"${it.gn ? ' checked' : ''}>고내</label>`}</td>
+          <td class="py-3.5 px-4"><input id="m-${k}" type="text" value="${esc(it.manager)}" data-field="manager" class="w-full bg-slate-50 border rounded px-2.5 py-1.5 text-xs font-bold">${it.pending ? `<div class="cf2"><label class="nblink flex items-center gap-1.5 border-2 rounded-lg px-2 py-1 cursor-pointer text-[11px] font-black whitespace-nowrap text-red-700" title="야드팀 건으로 확인합니다. 디스코드 전체방에 알림이 가고 현장 화면에 뜹니다"><input type="checkbox" data-confirm="${k}" class="w-4 h-4 accent-red-600 cursor-pointer">확인</label><label class="nblink flex items-center gap-1.5 border-2 rounded-lg px-2 py-1 cursor-pointer text-[11px] font-black whitespace-nowrap cf-g" title="고내팀 건으로 확인합니다. 디스코드 전체방과 고내방에 알림이 가고, 음영이 표시되고 현장 화면에 뜹니다"><input type="checkbox" data-confirm="${k}" data-team="gn" class="cursor-pointer">고내</label></div>` : `<label class="gn-sw" title="고내팀 건이면 체크, 야드팀 건이면 해제"><input type="checkbox" data-gn="${k}"${it.gn ? ' checked' : ''}>고내</label>`}</td>
           <td class="py-3.5 px-4 font-bold">${esc(it.carNumber)}</td>
           <td class="py-3.5 px-4"><input id="p-${k}" type="tel" inputmode="numeric" maxlength="13" value="${esc(it.phoneNumber)}" data-field="phoneNumber" placeholder="010-0000-0000" class="w-full min-w-[118px] border rounded px-2.5 py-1.5 text-xs text-slate-700 tnum" aria-label="기사 연락처"></td>
           <td class="py-3.5 px-4"><input id="c-${k}" type="text" value="${esc(it.clientName)}" data-field="clientName" class="w-full border rounded px-2.5 py-1.5 text-xs"></td>
@@ -2539,26 +2539,26 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
     const it = S.items[key]; if (!it || !S.db) return;
     if (box) { box.disabled = true; box.blur(); }
     try {
-      await updateDashField(key, 'gn', on); S.items[key] = { ...(S.items[key] || it), gn: on };
-      toast(`${it.carNumber || ''} ${it.clientName || ''} → ${on ? '고내팀' : '야드팀'} 건으로 바꿨습니다`); renderDashboard();
+      await updateDashField(key, 'gn', on); S.items[key] = { ...(S.items[key] || it), gn: on, ...(on ? { gnAt: Date.now() } : {}) };
+      toast(`${it.carNumber || ''} ${it.clientName || ''} → ${on ? '고내팀' : '야드팀'} 건으로 바꿨습니다${on && !it.gnAt ? ' · 디스코드 고내방에 알립니다' : ''}`); renderDashboard(); if (on) syncConfirmToLog();
     } catch (err) { if (box) { box.disabled = false; box.checked = !on; } toast('저장 실패: ' + (err.code === 'invalid_argument' ? '수정 권한이 없습니다' : (err.message || ''))); }
   }
   async function confirmItem(key, box, gn) {
     const it = S.items[key]; if (!it || !S.db) return;
-    const patch = { pending: false, confirmedAt: Date.now(), confirmedBy: myWorker() || '', ...(gn ? { gn: true } : {}) };
+    const patch = { pending: false, confirmedAt: Date.now(), confirmedBy: myWorker() || '', ...(gn ? { gn: true, gnAt: Date.now() } : {}) };
     if (box) { box.disabled = true; box.blur(); }
     try {
       await S.db.doc('dashboard_items/' + key).update(patch);
       S.items[key] = { ...it, ...patch }; archiveItem(key, S.items[key]);
-      toast(`${gn ? '고내팀 건으로 확인' : '접수 확인'} · ${it.carNumber || ''} ${it.clientName || ''} → 디스코드 알림·현장 화면에 올립니다`);
+      toast(`${gn ? '고내팀 건으로 확인' : '접수 확인'} · ${it.carNumber || ''} ${it.clientName || ''} → 디스코드 ${gn ? '전체방·고내방' : '전체방'} 알림, 현장 화면에 올립니다`);
       renderDashboard(); syncConfirmToLog();
     } catch (err) { if (box) { box.disabled = false; box.checked = false; } toast('확인 실패: ' + (err.code === 'invalid_argument' ? '수정 권한이 없습니다' : (err.message || ''))); }
   }
   // 확인된 접수 → 로그 파일 N열에 '확인' 표시 (Apps Script는 N열이 채워진 줄만 디스코드로 보냄)
   let cfRunning = false, cfAgain = false, cfKnown = null;
-  function confirmWatch() { // 다른 PC에서 방금 확인한 접수가 보이면 바로 넘김 (구글이 연결된 PC만. 깃허브 사이트는 확인한 PC가 직접 넘김)
+  function confirmWatch() { // 다른 PC에서 방금 확인했거나 고내로 바꾼 접수가 보이면 바로 넘김 (구글이 연결된 PC만. 깃허브 사이트는 확인한 PC가 직접 넘김)
     if (window.KG || !S.itemsLoaded) return;
-    const now = new Set(Object.keys(S.items).filter(k => !S.items[k].pending)), fresh = cfKnown && [...now].some(k => !cfKnown.has(k)); cfKnown = now;
+    const now = new Set(Object.keys(S.items).filter(k => !S.items[k].pending).map(k => k + '|' + (S.items[k].gnAt || ''))), fresh = cfKnown && [...now].some(k => !cfKnown.has(k)); cfKnown = now;
     if (fresh && S.mcp && isDesk()) syncConfirmToLog();
   }
   async function syncConfirmToLog() {
@@ -2572,9 +2572,10 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
       for (let i = 1; i < rows.length; i++) {
         const r = rows[i] || [], id = String(r[0] || '').trim(), sent = String(r[1] || '').trim(), cur = String(r[7] || '');
         const it = id && S.items[id];
-        if (!cur && !sent && it && !it.pending) { // 아직 안 보낸 줄 + 확인됨(또는 사무실 접수) → 표시
+        const gnNew = it && !it.pending && it.gn && Date.now() - (it.gnAt || 0) < 2 * 3600000 && !/· 고내$/.test(cur); // 고내로 체크했거나 확인한 뒤 고내로 바꿈 (예전에 확인한 건은 건드리지 않음)
+        if ((!cur && !sent && it && !it.pending) || gnNew) { // 아직 안 보낸 줄 + 확인됨(또는 사무실 접수) → 표시
           const d = new Date((it.confirmedAt || Date.now()) + 9 * 3600 * 1000); const p = (n) => String(n).padStart(2, '0');
-          out.push([`확인 ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}${it.confirmedBy ? ' ' + it.confirmedBy : ''}`]); changed = true; cells.push([i + 1, out[out.length - 1]]);
+          out.push([(cur || `확인 ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}${it.confirmedBy ? ' ' + it.confirmedBy : ''}`) + (it.gn ? ' · 고내' : '')]); changed = true; cells.push([i + 1, out[out.length - 1]]);
         } else out.push([cur]);
       }
       if (!changed) return;
@@ -2928,7 +2929,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
     try {
       const item = {
         workType, timeStr: ts, manager, carNumber, phoneNumber, clientName, clientInput, quantity,
-        note, siteIssue: '', status: 'WAITING', worker: '', timestamp: Date.now(), p1: [], p2: [], p3: [], logged: false, ...(S.mcp ? {} : { relay: 1 }), source: 'op', opBy: myWorker() || '', ...($('op-gn').checked ? { gn: true } : {})
+        note, siteIssue: '', status: 'WAITING', worker: '', timestamp: Date.now(), p1: [], p2: [], p3: [], logged: false, ...(S.mcp ? {} : { relay: 1 }), source: 'op', opBy: myWorker() || '', ...($('op-gn').checked ? { gn: true, gnAt: Date.now() } : {})
       };
       const ref = await S.db.collection('dashboard_items').add(item);
       archiveItem(ref.id, item);
@@ -4030,7 +4031,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
   }
 
   // ---------- 화면 코드 버전 (고칠 때마다 올림) ----------
-  var APP_BUILD = 43;
+  var APP_BUILD = 44;
   function tryAutoReload() { // 사진 올리는 중·입력 중이 아닐 때만, 10분에 한 번까지
     if (!S.outdated) return;
     if (!window.KG) { clearTimeout(S.tellT); S.tellT = setTimeout(() => { const bar = $('update-bar'); if (bar) bar.hidden = !S.outdated; }, 60000); return; } // 클로드 사이트는 클로드 화면이 몇 초 안에 직접 바꿔 끼움. 1분 뒤에도 그대로일 때만 안내
@@ -4345,6 +4346,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
   async function updateDashField(key, field, value) {
     const patch = { [field]: value };
     if (field === 'siteIssue') patch.siteIssueBy = String(value || '').trim() ? (myWorker() || '') : ''; // 현장특이사항 쓴 사람
+    if (field === 'gn' && value) patch.gnAt = Date.now(); // 고내로 바꾼 때
     if (field === 'status') { const now = Date.now(); patch.statusAt = now; if (value === 'COMPLETED') patch.completedAt = now; if (value === 'IN_PROGRESS') patch.startedAt = now; }
     await S.db.doc('dashboard_items/' + key).update(patch);
     archiveItem(key, { ...(S.items[key] || {}), ...patch });
@@ -5381,8 +5383,8 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
       await go(S.chatRelay); if (k % 3) return;
       await go(photos);
       await go(async () => {
-        const c = S.db.collection('dashboard_items'), [a, b] = await Promise.all([c.where('confirmedAt', '>', Date.now() - 600000).get(), c.where('logged', '==', false).get()]);
-        if (!a.docs.some(d => !S.items[d.id] || S.items[d.id].pending) && !b.docs.some(d => d.data().relay)) return;
+        const c = S.db.collection('dashboard_items'), [a, b, g] = await Promise.all([c.where('confirmedAt', '>', Date.now() - 600000).get(), c.where('logged', '==', false).get(), c.where('gnAt', '>', Date.now() - 600000).get()]);
+        if (!a.docs.some(d => !S.items[d.id] || S.items[d.id].pending) && !b.docs.some(d => d.data().relay) && !g.docs.some(d => !S.items[d.id] || S.items[d.id].gnAt !== d.data().gnAt)) return;
         await dashFastPoll(true); await relayKioskLogs(); await syncConfirmToLog();
       });
     }
