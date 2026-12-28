@@ -686,6 +686,10 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
 #m-dashboard .gn-tag { margin: 0 5px 0 -2px; padding: 0 4px; font-size: 11.5px; line-height: 20px; vertical-align: 1px; } #m-dashboard .m-card .gn-tag { margin: 0 6px 0 0; padding: 0 6px; font-size: 13px; line-height: 22px; vertical-align: 2px; }
 /* 오퍼 접수 */
 .op-gn { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border: 1px solid var(--line2); border-radius: calc(10px * var(--r, 1)); font-size: 15px; font-weight: 700; cursor: pointer; } .op-gn input { width: 18px; height: 18px; accent-color: var(--gn); } .op-gn small { font-size: 13px; font-weight: 400; color: var(--mut); } .op-gn:has(input:checked) { background: var(--gn-bg); border-color: var(--gn); color: var(--gn-ink); } .op-gn:has(input:checked) small { color: var(--gn-ink); }
+/* ═══ 휴대폰 수입 현황: 예정표 NO. 칸이 초록색이면 번호도 예정표와 같은 초록색 ═══ */
+html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
+/* ═══ 휴대폰 대시보드: 작업중이어도 접수시간을 남겨 둠 (윗줄 접수시간, 아랫줄 작업중 · 이름) ═══ */
+[data-mexpand] > .mt2 { text-align: right; line-height: 1.32; } .mt2 > b { display: block; font-size: 12px; font-weight: 600; color: rgb(var(--t-slate-600, var(--slate-600))); }
 </style>
 
 <!-- Header -->
@@ -3444,7 +3448,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
     }
     if (S.viewTab !== tab) return;
     S.view = { tab, import: got.import || null, export: got.export || null, loading: false, err: S.view.err || (!got.import && !got.export ? `${tab} 기록이 없습니다. (구글 시트에 연결된 PC에서 한 번 열면 만들어집니다)` : '') };
-    renderImport(); renderExport();
+    renderImport(); renderExport(); loadViewGreen(tab);
   }
   function setViewDate(val) {
     const tab = val ? val.replace(/-/g, '.') : '';
@@ -3479,8 +3483,30 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
     if (tab !== currentTab()) return;
     const set = parseGreen(result.payload);
     if (!set) { onGreenError({ code: 'tool_error', message: '색상 정보를 읽지 못했습니다' }); return; }
-    S.green = { tab, rows: set }; S.greenErr = null;
+    const was = S.green && S.green.tab === tab ? [...S.green.rows].join() : null;
+    S.green = { tab, rows: set, at: (result.cache && result.cache.storedAt) || Date.now() }; S.greenErr = null;
     applyParts();
+    if (was !== [...set].join()) renderMobileImport(); // 내용은 그대로고 번호 색만 바뀌었을 때도 바로
+    shareGreen();
+  }
+  // 방금 읽은 초록 번호(줄 번호)를 sheet_cache/green에 나눠 둠 → 구글 연결이 없는 휴대폰도 같은 색으로 표시. 깃허브 사이트는 휴대폰도 시트를 직접 읽어서 나눌 필요 없음
+  async function shareGreen() {
+    const g = S.green, cur = S.greenCache; if (window.KG || !g || !S.db || !S.greenSeen || S.uploading || Date.now() - g.at > 60000) return;
+    const rows = [...g.rows]; if (cur && cur.tab === g.tab && JSON.stringify(cur.rows) === JSON.stringify(rows)) return;
+    try { await S.db.doc('sheet_cache/green').set({ tab: g.tab, rows, at: Date.now() }); } catch (e) {}
+  }
+  function greenNo(tab) { // 그 탭에서 번호 칸이 초록색인 줄들
+    const g = viewingPast() ? S.viewGreen : S.live.import && S.green && S.green.tab === tab ? S.green : S.greenCache;
+    return new Set(g && g.tab === tab ? g.rows : []);
+  }
+  async function loadViewGreen(tab) { // 지난 날짜는 그날 예정표 사진(sheet_view)에 남아 있는 칸 색으로
+    if (!S.db || !mobileMode) return;
+    try {
+      const d = await S.db.doc('sheet_view/' + tab.replace(/\./g, '-')).get(); if (!d.exists || S.viewTab !== tab) return;
+      const n = (h, i) => parseInt(h.slice(i, i + 2), 16) / 255, rows = [];
+      (d.data().rows || []).forEach((r, i) => { const h = r && r[0] && r[0][1]; if (h && isGreen({ red: n(h, 1), green: n(h, 3), blue: n(h, 5) })) rows.push(i + 1); });
+      S.viewGreen = { tab, rows }; renderMobileImport();
+    } catch (e) {}
   }
   function onGreenError(err) {
     S.greenErr = err;
@@ -3721,7 +3747,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
           <span class="${outM ? 'bg-amber-500' : 'bg-blue-600'} text-white font-black text-[11px] px-1.5 py-0.5 rounded-md shrink-0">${outM ? '상차' : '하차'}</span>
           <span class="font-black text-slate-900 text-sm shrink-0 tnum">${it.gn ? '<i class="gn-tag">고내</i>' : ''}${esc(it.carNumber || '')}</span>
           <span class="text-xs font-bold text-slate-600 truncate min-w-0 flex-1">${esc(it.clientName || '')}</span>
-          <span class="text-xs font-black shrink-0 ${wait ? 'text-red-600' : prog ? 'text-amber-700' : 'text-emerald-700'}">${wait ? '접수시간 ' + esc((it.timeStr || '').slice(-5)) : prog ? '작업중' : '완료 ✓'}${!wait && it.worker ? ' · ' + esc(it.worker) : ''} ▸</span></button>`;
+          <span class="text-xs font-black shrink-0 ${wait ? 'text-red-600' : prog ? 'text-amber-700 mt2' : 'text-emerald-700'}">${prog && it.timeStr ? `<b>접수시간 ${esc(it.timeStr.slice(-5))}</b>` : ''}${wait ? '접수시간 ' + esc((it.timeStr || '').slice(-5)) : prog ? '작업중' : '완료 ✓'}${!wait && it.worker ? ' · ' + esc(it.worker) : ''} ▸</span></button>`;
       }
       const dot = st === 'IN_PROGRESS' ? 'bg-amber-400' : st === 'COMPLETED' ? 'bg-blue-600' : 'bg-red-500';
       const out = (it.workType || '').includes('상차');
@@ -3909,11 +3935,11 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
 
   // 수입·수출 현황(모바일)도 한 줄로 접기 — 누르면 펼침 · 진행중 노랑 / 작업완료(같은 B/L·B/K 포함) 하늘색
   var sOpen;
-  function sMini(kind, key, no, title, sub, label, tone, worker) {
+  function sMini(kind, key, no, title, sub, label, tone, worker, grn) {
     const cls = tone === 'done' ? 'bg-sky-100 border-sky-300' : tone === 'prog' ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-300';
     const lc = tone === 'done' ? 'text-emerald-700' : tone === 'prog' ? 'text-amber-700' : 'text-slate-500';
     return `<button type="button" data-sexpand="${esc(key)}" class="w-full flex items-center gap-2 rounded-xl border-2 px-3 py-3 text-left ${cls}">
-      <span class="${kind === 'import' ? 'bg-blue-500' : 'bg-amber-500'} text-white font-black text-[11px] px-1.5 py-0.5 rounded-md shrink-0">No.${esc(no)}</span>
+      <span class="${kind === 'import' ? 'bg-blue-500' : 'bg-amber-500'}${grn ? ' no-g' : ''} text-white font-black text-[11px] px-1.5 py-0.5 rounded-md shrink-0">No.${esc(no)}</span>
       <span class="font-black text-slate-900 text-sm shrink-0 tracking-wide">${esc(title)}</span>
       <span class="text-xs font-bold text-slate-600 truncate min-w-0 flex-1">${esc(sub)}</span>
       <span class="text-xs font-black shrink-0 ${lc}">${esc(label)}${worker ? ' · ' + esc(worker) : ''} ▸</span></button>`;
@@ -3928,7 +3954,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
     if (!mobileMode) return; mSub('import');
     if (mEditing('m-import')) return;
     const rows = rowsForView('import'); if (!rows) { if (viewingPast()) $('m-import').innerHTML = emptyCard(esc(viewMsg())); return; }
-    const tab = tabForView('import'); const k = kw('import');
+    const tab = tabForView('import'); const k = kw('import'), grn = greenNo(tab);
     let n = 0; const isDone = doneChecker('import', tab, rows);
     const cards = rows.map(o => {
       if (o.divider) return k ? '' : `<div class="bg-blue-600 text-white font-black text-sm px-4 py-2 rounded-xl">${esc(o.label)}</div>`;
@@ -3946,17 +3972,17 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
       if (!sOpen.has(key)) {
         const dn = isDone(o); const tone = dn ? 'done' : status === 'NONE' ? '' : 'prog';
         const label = status === 'DONE' ? '작업완료 ✓' : status === 'UNLOADING' ? '하차작업중' : status === 'TALLY' ? '검수완료' : dn ? '같은 B/L 완료' : '대기';
-        return merged ? sMini('import', key, no, '', spec || shipper || note, label, tone, st.worker || '') : sMini('import', key, no, cntr, shipper, label, tone, st.worker || '');
+        return merged ? sMini('import', key, no, '', spec || shipper || note, label, tone, st.worker || '', grn.has(r)) : sMini('import', key, no, cntr, shipper, label, tone, st.worker || '', grn.has(r));
       }
       if (merged) {
         return sFold(key) + `<div class="m-card${isDone(o) ? ' card-done' : ''} bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3" data-kind="import" data-tab="${esc(tab)}" data-row="${r}">
-          <div class="flex items-start gap-2 border-b border-slate-100 pb-2.5"><span class="bg-blue-600 text-white font-black text-xs px-2.5 py-1 rounded-lg shrink-0">No. ${esc(no)}</span><span class="text-sm font-black text-blue-900 leading-snug">${esc(spec || shipper || note)}</span></div>
+          <div class="flex items-start gap-2 border-b border-slate-100 pb-2.5"><span class="bg-blue-600${grn.has(r) ? ' no-g' : ''} text-white font-black text-xs px-2.5 py-1 rounded-lg shrink-0">No. ${esc(no)}</span><span class="text-sm font-black text-blue-900 leading-snug">${esc(spec || shipper || note)}</span></div>
           ${row[15] ? `<p class="text-[12px] text-slate-500 font-bold">담당: ${mgrLink(row[15])}</p>` : ''}
           ${mIssue(st.siteIssue || '', st.siteIssueBy)}${sel}${mPhotos('sheet', key, ident, st.p1, st.p2, st.p3)}</div>`;
       }
       return sFold(key) + `<div class="m-card${isDone(o) ? ' card-done' : ''} bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3" data-kind="import" data-tab="${esc(tab)}" data-row="${r}">
         <div class="flex justify-between items-start border-b border-slate-100 pb-2.5 gap-2">
-          <div class="flex items-center gap-2 min-w-0"><span class="bg-blue-500 text-white font-black text-xs px-2.5 py-1 rounded-lg shrink-0">No. ${esc(no)}</span><span class="font-black text-slate-900 text-base tracking-wide break-all">${esc(cntr || 'CNTR 없음')}</span></div>
+          <div class="flex items-center gap-2 min-w-0"><span class="bg-blue-500${grn.has(r) ? ' no-g' : ''} text-white font-black text-xs px-2.5 py-1 rounded-lg shrink-0">No. ${esc(no)}</span><span class="font-black text-slate-900 text-base tracking-wide break-all">${esc(cntr || 'CNTR 없음')}</span></div>
           <span class="text-xs font-bold text-slate-500 shrink-0">${esc(spec)} / ${esc(row[7] || '0')}</span>
         </div>
         <div class="grid grid-cols-2 gap-2 text-xs">
@@ -4031,7 +4057,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
   }
 
   // ---------- 화면 코드 버전 (고칠 때마다 올림) ----------
-  var APP_BUILD = 44;
+  var APP_BUILD = 45;
   function tryAutoReload() { // 사진 올리는 중·입력 중이 아닐 때만, 10분에 한 번까지
     if (!S.outdated) return;
     if (!window.KG) { clearTimeout(S.tellT); S.tellT = setTimeout(() => { const bar = $('update-bar'); if (bar) bar.hidden = !S.outdated; }, 60000); return; } // 클로드 사이트는 클로드 화면이 몇 초 안에 직접 바꿔 끼움. 1분 뒤에도 그대로일 때만 안내
@@ -4119,6 +4145,7 @@ html[data-skin=dark] { --gn: #8d63dd; --gn-bg: #33294f; --gn-bg2: #3d3160; --gn-
       renderLate(); renderMobileLate();
     }, () => {});
     db.doc('sheet_cache/plan').onSnapshot((d) => { S.planCache = d.exists ? d.data() : null; }, () => {});
+    if (!window.KG) db.doc('sheet_cache/green').onSnapshot((d) => { const first = !S.greenSeen; S.greenSeen = true; S.greenCache = d.exists ? d.data() : null; renderMobileImport(); if (first) shareGreen(); }, () => {}); // 예정표 초록 번호
     ['import', 'export'].forEach(kind => db.doc('sheet_cache/' + kind).onSnapshot((d) => {
       S.cache[kind] = d.exists ? d.data() : null;
       setBadge(kind);
