@@ -4057,7 +4057,7 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
   }
 
   // ---------- 화면 코드 버전 (고칠 때마다 올림) ----------
-  var APP_BUILD = 45;
+  var APP_BUILD = 46;
   function tryAutoReload() { // 사진 올리는 중·입력 중이 아닐 때만, 10분에 한 번까지
     if (!S.outdated) return;
     if (!window.KG) { clearTimeout(S.tellT); S.tellT = setTimeout(() => { const bar = $('update-bar'); if (bar) bar.hidden = !S.outdated; }, 60000); return; } // 클로드 사이트는 클로드 화면이 몇 초 안에 직접 바꿔 끼움. 1분 뒤에도 그대로일 때만 안내
@@ -5302,37 +5302,44 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
 
     // ---- 디스코드로도 알리기 ----
     // 보낸 글을 접수 로그 파일의 '대화알림' 탭에 한 줄 적으면, 접수 알림을 보내는 스크립트가 1분 안에 전체방 → '일반', 고내팀방 → '고내방' 채널로 보냄.
-    // 구글 연결이 없는 휴대폰은 chat_notify에 남기고 켜져 있는 사무실 PC가 대신 적음 (사진 알림과 같은 방식). 혹시 두 번 적혀도 스크립트가 글ID로 걸러 냄.
+    // 구글 연결이 없는 휴대폰·PC는 chat_notify에 남기고 구글이 연결된 화면이 대신 적음 (사무실 PC가 바로, 20초 넘게 밀리면 연결된 휴대폰도). 혹시 두 번 적혀도 스크립트가 글ID로 걸러 냄.
+    // 12/29: 넘기는 일이 한 번 멈추면 그 화면을 새로 열 때까지 뒤의 글이 모두 밀렸음 → 답을 기다리는 시간을 정해 두고, 굳으면 풀고, 신호를 놓쳐도 20초마다 직접 확인(bg.js)하고, 폰 화면으로 열었다가 PC화면을 누른 창도 넘기게 함.
     const DC = 'chat_notify' + (TEST ? '_test' : ''), DC_OLD = 2 * 3600000, TAB = 'cn-' + newId();
-    let jobs = [], relaying = false, relayT = null, rest = 0;
-    const canLog = () => !!S.mcp && Date.now() >= rest && (isDesk() || (!!window.KG && !kioskOnly && !S.outdated)); // 깃허브 사이트는 서버가 적어 주므로 휴대폰에서도 바로 됨
+    let jobs = [], relaying = 0, relayT = null, rest = 0; const sent = new Set(), born = new Map(); // relaying = 넘기기 시작한 시각, sent = 이 화면이 이미 적은 글, born = 이 화면이 처음 본 시각
+    const lim = (p, ms) => Promise.race([p, sleep(ms).then(() => { throw { code: 'timeout' }; })]); // 답이 안 오면 끊음
+    const canLog = () => !!S.mcp && Date.now() >= rest && !kioskOnly && !S.outdated; // 구글이 연결된 화면이면 PC든 휴대폰이든 (깃허브 사이트는 서버가 적어 주므로 모두 됨)
     async function logOut(l) {
       const kst = (t) => new Date(t + 32400000).toISOString().slice(0, 19).replace('T', ' '), text = (v) => v ? "'" + v : ''; // 앞의 ' = 숫자나 수식으로 바뀌지 않게 글자 그대로
-      try { await Promise.race([S.mcp.callTool(SHEETS, 'append_values', { spreadsheetId: KIOSK_LOG_SHEET_ID, range: "'대화알림'!A1", values: l.map(j => [kst(j.at), rooms[j.r].name, text(j.by), text(j.x), j.ph || 0, j.id, window.KG ? '깃허브' : '클로드', TEST ? '점검' : '', '']) }), sleep(25000).then(() => { throw { code: 'timeout' }; })]); }
-      catch (e) { rest = Date.now() + (/not_|denied|disabled|removed|revoked/.test((e && e.code) || '') ? 600000 : 40000); throw e; } // 구글 연결이 안 되는 PC는 잠시 쉬고 다른 PC에 맡김
+      try { await Promise.race([S.mcp.callTool(SHEETS, 'append_values', { spreadsheetId: KIOSK_LOG_SHEET_ID, range: "'대화알림'!A1", values: l.map(j => [kst(j.at), rooms[j.r].name, text(j.by), text(j.x), j.ph || 0, j.id, window.KG ? '깃허브' : '클로드', TEST ? '점검' : '', '']) }), sleep(15000).then(() => { throw { code: 'timeout' }; })]); }
+      catch (e) { rest = Date.now() + (/not_|denied|disabled|removed|revoked/.test((e && e.code) || '') ? 600000 : 10000); throw e; } // 구글 연결이 안 되는 PC는 잠시 쉬고 다른 PC에 맡김
     }
     async function toDiscord(r, p) {
       const j = { id: p.id, r: r.i, by: p.by, x: p.x.slice(0, 1500), ph: p.ph.length, at: p.at };
       if (canLog()) { try { await logOut([j]); return; } catch (e) {} }
-      try { await S.db.doc(DC + '/' + j.id).set(j); } catch (e) {}
+      for (let n = 1; n < 5; n++) { try { await lim(S.db.doc(DC + '/' + j.id).set(j), 8000); return; } catch (e) { await sleep(1500 * n); } } // 잠깐 끊겨도 알림이 빠지지 않게 네 번까지
     }
     const relaySoon = (ms) => { clearTimeout(relayT); relayT = setTimeout(relay, ms); };
     async function relay() {
-      if (relaying || !jobs.length || !isDesk()) return; if (!canLog()) { relaySoon(60000); return; }
-      relaying = true;
+      if (!jobs.length || !S.mcp || kioskOnly || S.outdated) return;
+      if (relaying && Date.now() - relaying < 60000) { relaySoon(5000); return; } // 1분 넘게 안 끝난 것은 굳은 것으로 보고 새로 시작
+      if (!canLog()) { relaySoon(Math.min(rest - Date.now() + 500, 60000)); return; }
+      const wait = isDesk() ? 0 : 20000, l = jobs.filter(j => Date.now() - (born.get(j.id) || 0) >= wait).slice(0, 20); if (!l.length) { relaySoon(5000); return; } // 휴대폰은 PC가 20초 동안 못 넘긴 것만
+      const t = relaying = Date.now(); let done = false;
       try {
-        if (!(await S.db.doc('maintenance/chat_notify_lock').acquire({ holder: TAB, ttlMs: 30000 })).acquired) return;
-        const l = jobs.slice(0, 20), on = l.filter(j => Date.now() - j.at < DC_OLD); // 너무 오래된 글은 알리지 않음
-        if (on.length) await logOut(on);
-        jobs = jobs.filter(j => !l.includes(j)); for (const j of l) { try { await S.db.doc(DC + '/' + j.id).delete(); } catch (e) {} }
+        if (!(await lim(S.db.doc('maintenance/chat_notify_lock').acquire({ holder: TAB, ttlMs: 20000 }), 5000)).acquired) return;
+        const on = l.filter(j => !sent.has(j.id) && Date.now() - j.at < DC_OLD); // 너무 오래된 글은 알리지 않음
+        if (on.length) { await logOut(on); on.forEach(j => sent.add(j.id)); }
+        jobs = jobs.filter(j => !l.some(x => x.id === j.id)); done = true;
+        (async () => { for (const j of l) { try { await lim(S.db.doc(DC + '/' + j.id).delete(), 6000); } catch (e) {} } })(); // 지우기를 기다리느라 다음 글이 밀리지 않게 (못 지운 것은 다음에 다시 지움)
       } catch (e) { console.warn('대화 알림 기록 실패', e && e.code); }
-      finally { relaying = false; if (jobs.length) relaySoon(20000); }
+      finally { if (relaying === t) relaying = 0; if (jobs.length) relaySoon(done ? 150 : 4000); }
     }
     (function watchJobs() {
-      if (!S.db) { setTimeout(watchJobs, 1000); return; } if (!isDesk()) return;
-      const take = (s) => { jobs = s.docs.map(d => ({ ...d.data(), id: d.id })).filter(j => rooms[j.r] && j.by && j.at).sort((a, b) => a.at - b.at); };
-      S.db.collection(DC).onSnapshot((s) => { take(s); if (jobs.length && !s.metadata.fromCache) relaySoon(150); }, () => {});
-      S.chatRelay = async () => { if (relaying) return; const s = await S.db.collection(DC).get(); if (s.metadata && s.metadata.fromCache) return; take(s); await relay(); };
+      if (!S.db) { setTimeout(watchJobs, 1000); return; } if (kioskOnly || !S.mcp || (window.KG && !isDesk())) return; // 구글 연결이 없는 화면은 넘길 수 없음
+      const take = (s) => { jobs = s.docs.map(d => ({ ...d.data(), id: d.id })).filter(j => rooms[j.r] && j.by && j.at).sort((a, b) => a.at - b.at); jobs.forEach(j => { if (!born.has(j.id)) born.set(j.id, Date.now()); }); };
+      const listen = () => S.db.collection(DC).onSnapshot((s) => { take(s); if (jobs.length && !s.metadata.fromCache) relaySoon(150); }, (e) => { if (!e || e.code !== 'revoked') setTimeout(listen, 15000); }); // 연결이 끊긴 채 끝나면 다시 받음
+      listen();
+      S.chatRelay = async () => { if (relaying && Date.now() - relaying < 60000) return; const s = await lim(S.db.collection(DC).get(), 8000); if (s.metadata && s.metadata.fromCache) return; take(s); await relay(); };
     })();
 
     // ---- 이전 대화 · 삭제 · 사진 보기 ----
@@ -5387,16 +5394,30 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
     rooms.forEach(start);
   })();
 
+  // ═══════════ 지킴이 ═══════════
+  // 구글이나 저장소에서 답이 영영 안 오면 그 일이 '하는 중'으로 굳어, 그 화면을 새로 열 때까지 같은 일이 모두 밀림 (12/29 대화방 알림). 정해진 시간 넘게 굳어 있으면 풀고 다시 하게 함.
+  // 5초마다 보며, 열 번 넘게 잇달아 '하는 중'이고 정해진 시간도 지났을 때만 (정상으로 도는 일은 몇 초면 끝나서 걸리지 않음)
+  const guard = (() => {
+    const G = [
+      ['사진 알림', 90, () => notifyRunning, () => { notifyRunning = false; runPhotoNotify(); }], ['접수 확인', 90, () => cfRunning, () => { cfRunning = false; syncConfirmToLog(); }],
+      ['접수 기록', 120, () => relayRunning, () => { relayRunning = false; relayKioskLogs(); }], ['QR 접수', 60, () => qrRunning, () => { qrRunning = false; relayQrSubmissions(); }],
+      ['진행 상태', 90, () => qsRunning, () => { qsRunning = false; queueStatusSync(); }], ['시트 기록', 120, () => syncing, () => { syncing = false; scheduleSheetSync(); }], ['현황판', 60, () => fastBusy, () => { fastBusy = false; }]
+    ], st = G.map(() => ({ n: 0, at: 0 }));
+    return () => G.forEach(([name, sec, on, off], i) => { const g = st[i]; if (!on()) { g.n = 0; return; } if (!g.n++) g.at = Date.now(); if (g.n > 10 && Date.now() - g.at > sec * 1000) { g.n = 0; console.warn('멈춘 일을 다시 시작함:', name); try { off(); } catch (e) {} } });
+  })();
+  if (window.KG) setInterval(guard, 5000);
+
   // ═══════════ 이 탭이 뒤에 있을 때 ═══════════
   // 다른 탭을 본 지 몇 분이 지나면 실시간 연결이 쉬어서, 이 탭을 다시 볼 때까지 새 대화·확인이 들어오지 않고 디스코드 알림도 밀렸음 (12/24 확인).
   // 그동안은 직접 읽어 옴: 40초마다 전체(대화방 알림은 모든 PC, 디스코드로 넘기는 일은 구글이 연결된 PC만), 그 사이 5초마다 디스코드로 넘길 것만.
-  // 깃허브 사이트는 원래 뒤에서도 계속 받아서 필요 없음.
+  // 깃허브 사이트는 원래 뒤에서도 계속 받아서 필요 없음. 앞에 보이는 동안에도 20초마다 남은 알림이 없는지만 확인함 (12/29).
   if (!window.KG) (() => {
-    let since = document.hidden ? Date.now() : 0, busy = false, k = 0, n = 0;
+    let since = document.hidden ? Date.now() : 0, busy = 0, k = 0, n = 0, f = 0;
     document.addEventListener('visibilitychange', () => { since = document.hidden ? Date.now() : 0; });
     const list = async (name) => { const s = await S.db.collection(name).get(); return s.metadata && s.metadata.fromCache ? null : s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.at || 0) - (b.at || 0)); };
     const go = async (f) => { try { if (f) await f(); } catch (e) {} }; // 하나가 안 돼도 나머지는 계속
     const photos = async () => { const l = await list('photo_notify'); if (l && !notifyRunning) { notifyJobs = l; await runPhotoNotify(); } };
+    const late = async () => { const l = ((await list('photo_notify')) || []).filter(j => Date.now() - (j.at || 0) > 20000); if (l.length && !notifyRunning) { notifyJobs = l; await runPhotoNotify(); } };
     async function full() {
       n++;
       if (n % 4 === 1) await go(async () => { const d = await S.db.doc('config/app').get(); if (d.exists && Number((d.data() || {}).minBuild || 0) > APP_BUILD && !S.outdated) { S.outdated = true; tryAutoReload(); } });
@@ -5416,9 +5437,13 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
       });
     }
     async function tick() {
-      if (busy || !since || Date.now() - since < 90000 || mobileMode || kioskOnly || !S.db || !S.itemsLoaded) return;
-      busy = true; k++;
-      try { if (k % 8 === 1) await full(); else if (S.mcp && !S.outdated) await quick(); } finally { busy = false; }
+      guard(); if ((busy && Date.now() - busy < 120000) || mobileMode || kioskOnly || !S.db || !S.itemsLoaded) return; // 2분 넘게 안 끝난 것은 굳은 것으로 봄
+      const back = since && Date.now() - since >= 90000; if (!back && (++f % 4 || !S.mcp || S.outdated)) return;
+      const t = busy = Date.now(); if (back) k++;
+      try {
+        if (!back) { await go(late); await go(S.chatRelay); } // 앞에 보이는 동안은 20초마다, 실시간 신호를 놓쳐 남아 있는 알림이 없는지만 봄
+        else if (k % 8 === 1) await full(); else if (S.mcp && !S.outdated) await quick();
+      } finally { if (busy === t) busy = 0; }
     }
     try { const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(1), 5000)'], { type: 'text/javascript' }))); w.onmessage = tick; w.onerror = () => setInterval(tick, 5000); } // 뒤에 있는 탭에서도 시계가 느려지지 않는 방법
     catch (e) { setInterval(tick, 5000); }
