@@ -2572,6 +2572,11 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
     const now = new Set(Object.keys(S.items).filter(k => !S.items[k].pending).map(k => k + '|' + (S.items[k].gnAt || ''))), fresh = cfKnown && [...now].some(k => !cfKnown.has(k)); cfKnown = now;
     if (fresh && S.mcp && isDesk()) syncConfirmToLog();
   }
+  function cfCells(it) { // 로그 I~N열: N열에 '확인 시각 · 고내' (아직 확인 전이면 빈칸으로 두고 나중에 적음)
+    if (it.pending) return [];
+    const d = new Date((it.confirmedAt || Date.now()) + 9 * 3600 * 1000), p = (n) => String(n).padStart(2, '0');
+    return ['', '', '', '', '', `확인 ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}${it.confirmedBy ? ' ' + it.confirmedBy : ''}${it.gn ? ' · 고내' : ''}`];
+  }
   async function syncConfirmToLog() {
     if (!S.mcp || !S.itemsLoaded) return; if (cfRunning) { cfAgain = true; return; } // 적는 중에 또 확인되면 끝나고 한 번 더
     cfRunning = true;
@@ -2619,20 +2624,22 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
     await S.mcp.callTool(SHEETS, 'append_values', { spreadsheetId: KIOSK_LOG_SHEET_ID, range: KIOSK_LOG_RANGE, values: [row] });
   }
   // ---------- 키오스크가 못 적은 접수를 사무실 PC가 로그 파일에 대신 기록 (디스코드 알림 누락 방지) ----------
-  let relayRunning = false, relayTimer = null; const LG_ID = 'lg-' + Math.random().toString(36).slice(2); // 같은 PC는 잠금을 바로 다시 잡을 수 있게
+  let relayRunning = false, relayTimer = null, relayAt = 0, relayAgain = false, relayFail = 0; const LG_ID = 'lg-' + Math.random().toString(36).slice(2); // 같은 PC는 잠금을 바로 다시 잡을 수 있게
   function queueRelay() {
     if (!isDesk() || !S.mcp || !S.itemsLoaded) return;
-    clearTimeout(relayTimer); relayTimer = setTimeout(relayKioskLogs, Object.values(S.items).some(it => it.logged === false && it.relay) ? 500 : 20000); // relay = 구글 연결이 없는 PC에서 한 접수라 기다릴 필요 없음
+    const left = Object.values(S.items).filter(it => it.logged === false && Date.now() - (it.timestamp || 0) < 6 * 3600 * 1000); if (!left.length) return;
+    const at = Date.now() + (left.some(it => it.relay) ? 500 : 20000); if (relayTimer && relayAt <= at) return; // relay = 구글 연결이 없는 PC에서 한 접수라 기다릴 필요 없음
+    clearTimeout(relayTimer); relayAt = at; relayTimer = setTimeout(() => { relayTimer = null; relayKioskLogs(); }, at - Date.now());
   }
   async function relayKioskLogs() {
-    if (relayRunning || !S.db || !S.mcp) return;
+    if (!S.db || !S.mcp) return; if (relayRunning) { relayAgain = true; return; } // 적는 중에 들어온 접수는 끝나고 바로 이어서
     const now = Date.now();
     const pending = Object.entries(S.items).filter(([, it]) => it.logged === false && (it.relay || now - (it.timestamp || 0) > 15000) && now - (it.timestamp || 0) < 6 * 3600 * 1000);
     if (!pending.length) return;
     relayRunning = true;
     try {
-      const lock = await S.db.doc('maintenance/log_lock').acquire({ holder: LG_ID, ttlMs: 60000 });
-      if (!lock.acquired) return;
+      const lock = await S.db.doc('maintenance/log_lock').acquire({ holder: LG_ID, ttlMs: 30000 });
+      if (!lock.acquired) { setTimeout(queueRelay, 5000); return; }
       const res = await S.mcp.callTool(SHEETS, 'get_values', { spreadsheetId: KIOSK_LOG_SHEET_ID, range: "'키오스크접수'!G1:G5000" });
       const have = new Set((extractValues(res.payload) || []).map(r => String((r || [])[0] || '').trim()));
       for (const [id, it] of pending) {
@@ -2641,13 +2648,13 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
           const p = (n) => String(n).padStart(2, '0');
           const when = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
           await S.mcp.callTool(SHEETS, 'append_values', { spreadsheetId: KIOSK_LOG_SHEET_ID, range: KIOSK_LOG_RANGE,
-            values: [[when, it.workType || '', it.clientName || '', it.carNumber || '', it.phoneNumber || '', it.quantity || '', id, '']] });
+            values: [[when, it.workType || '', it.clientName || '', it.carNumber || '', it.phoneNumber || '', it.quantity || '', id, '', ...cfCells(S.items[id] || it)]] });
         }
         try { await S.db.doc('dashboard_items/' + id).update({ logged: true }); } catch (e) {}
       }
-      syncConfirmToLog();
-    } catch (e) { console.warn('접수 기록 대신 쓰기 실패', e && e.code); }
-    finally { relayRunning = false; }
+      relayFail = 0; syncConfirmToLog();
+    } catch (e) { console.warn('접수 기록 대신 쓰기 실패', e && e.code); relayFail = Math.min(relayFail + 1, 6); setTimeout(queueRelay, 8000 * relayFail); }
+    finally { relayRunning = false; if (relayAgain) { relayAgain = false; setTimeout(queueRelay, 200); } }
   }
   setInterval(queueRelay, 60000);
   // ---------- 접수 진행상태 → 로그 파일 J열 (화주용 대기순서 조회 사이트가 이 값을 읽음) ----------
@@ -2736,7 +2743,7 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
         if (JSON.stringify(S.itemsRaw[doc.id]) !== JSON.stringify(v)) { S.itemsRaw[doc.id] = v; const ph = photoFields(v, 'dash', doc.id, ''); S.items[doc.id] = ph ? { ...v, ...ph } : v; changed = true; }
       });
       Object.keys(S.items).forEach(id => { const it = S.items[id]; if ((it.timestamp || 0) >= start && !seen.has(id)) { delete S.items[id]; delete S.itemsRaw[id]; changed = true; } });
-      if (changed) renderDashboard();
+      if (changed) { renderDashboard(); queueRelay(); confirmWatch(); }
     } catch (e) {} finally { fastBusy = false; }
   }
   setInterval(() => { if (dashVisible()) { relayQrSubmissions(); dashFastPoll(); } }, 2500);
@@ -2887,7 +2894,7 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
     try {
       const item = {
         workType, timeStr: ts, manager, carNumber, phoneNumber, clientName, clientInput, quantity,
-        note: matched ? (planNote || '') : '키오스크 신규 접수', siteIssue: '', status: 'WAITING', worker: '', timestamp: Date.now(), p1: [], p2: [], p3: [], logged: false,
+        note: matched ? (planNote || '') : '키오스크 신규 접수', siteIssue: '', status: 'WAITING', worker: '', timestamp: Date.now(), p1: [], p2: [], p3: [], logged: false, ...(S.mcp ? {} : { relay: 1 }),
         pending: true // 사무실이 오퍼레이터 대시보드에서 '접수 확인' 체크해야 디스코드 알림·현장 화면에 뜸
       };
       const ref = await S.db.collection('dashboard_items').add(item);
@@ -2896,7 +2903,7 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
       // 키오스크에 구글 연결이 없거나 실패하면 logged:false 로 남고, 사무실 PC가 대신 기록함 (relayKioskLogs)
       appendKioskLog([nowFull(), workType, clientName, carNumber, phoneNumber, quantity, ref.id, ''])
         .then(() => S.db.doc('dashboard_items/' + ref.id).update({ logged: true }).catch(() => {}))
-        .catch(err => console.warn('접수 알림 기록 실패 → 사무실 PC가 대신 기록', err && err.code));
+        .catch(err => { console.warn('접수 알림 기록 실패 → 사무실 PC가 대신 기록', err && err.code); if (S.mcp) S.db.doc('dashboard_items/' + ref.id).update({ relay: 1 }).catch(() => {}); });
       const waiting = Object.values(S.items).filter(it => (it.status || 'WAITING') === 'WAITING').length;
       $('modal-queue-order-number').textContent = Math.max(waiting, 1);
       $('kiosk-success-modal').hidden = false;
@@ -2946,7 +2953,7 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
       archiveItem(ref.id, item);
       appendKioskLog([nowFull(), workType, clientName, carNumber, phoneNumber, quantity, ref.id, ''])
         .then(() => S.db.doc('dashboard_items/' + ref.id).update({ logged: true }).catch(() => {})).then(() => syncConfirmToLog())
-        .catch(er => console.warn('오퍼 접수 알림 기록 실패 → 사무실 PC가 대신 기록', er && er.code));
+        .catch(er => { console.warn('오퍼 접수 알림 기록 실패 → 사무실 PC가 대신 기록', er && er.code); if (S.mcp) S.db.doc('dashboard_items/' + ref.id).update({ relay: 1 }).catch(() => {}); });
       $('op-done').textContent = `✔ 접수 완료 — ${clientName} / ${carNumber} / 수량 ${quantity}${m.matched ? '' : ' (예정표에 없는 화주)'}`;
       $('op-done').classList.remove('hidden');
       $('op-form').reset(); $('op-match').textContent = '';
@@ -4064,7 +4071,7 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
   }
 
   // ---------- 화면 코드 버전 (고칠 때마다 올림) ----------
-  var APP_BUILD = 47;
+  var APP_BUILD = 48;
   function tryAutoReload() { // 사진 올리는 중·입력 중이 아닐 때만, 10분에 한 번까지
     if (!S.outdated) return;
     if (!window.KG) { clearTimeout(S.tellT); S.tellT = setTimeout(() => { const bar = $('update-bar'); if (bar) bar.hidden = !S.outdated; }, 60000); return; } // 클로드 사이트는 클로드 화면이 몇 초 안에 직접 바꿔 끼움. 1분 뒤에도 그대로일 때만 안내
@@ -4126,7 +4133,7 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
     setHistDate(S.histDate);
     db.collection('photo_notify').onSnapshot((snap) => {
       notifyJobs = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.at || 0) - (b.at || 0));
-      if (notifyJobs.length && !snap.metadata.fromCache) setTimeout(runPhotoNotify, 4000);
+      if (notifyJobs.length && !snap.metadata.fromCache) setTimeout(runPhotoNotify, 2000);
     }, () => {});
     db.collection('photo_backup').onSnapshot((snap) => {
       backupJobs = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.at || 0) - (b.at || 0));
@@ -5468,41 +5475,40 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
 
   // ═══════════ 이 탭이 뒤에 있을 때 ═══════════
   // 다른 탭을 본 지 몇 분이 지나면 실시간 연결이 쉬어서, 이 탭을 다시 볼 때까지 새 대화·확인이 들어오지 않고 디스코드 알림도 밀렸음 (12/24 확인).
-  // 그동안은 직접 읽어 옴: 40초마다 전체(대화방 알림은 모든 PC, 디스코드로 넘기는 일은 구글이 연결된 PC만), 그 사이 5초마다 디스코드로 넘길 것만.
-  // 깃허브 사이트는 원래 뒤에서도 계속 받아서 필요 없음. 앞에 보이는 동안에도 20초마다 남은 알림이 없는지만 확인함 (12/29).
+  // 그래서 구글이 연결된 PC는 앞에 있든 뒤에 있든 5초마다 넘길 것(대화·사진·접수)이 남았는지 직접 봄. 뒤에 있는 동안은 40초마다 나머지도 읽어 옴 (대화방 알림은 모든 PC).
+  // 깃허브 사이트는 원래 뒤에서도 계속 받아서 필요 없음. (12/29 오후: 앞에서는 20초마다, 뒤에서는 15초마다 보던 것을 5초로)
   if (!window.KG) (() => {
-    let since = document.hidden ? Date.now() : 0, busy = 0, k = 0, n = 0, f = 0;
+    let since = document.hidden ? Date.now() : 0, busy = 0, k = 0, n = 0;
     document.addEventListener('visibilitychange', () => { since = document.hidden ? Date.now() : 0; });
     const list = async (name) => { const s = await S.db.collection(name).get(); return s.metadata && s.metadata.fromCache ? null : s.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.at || 0) - (b.at || 0)); };
     const go = async (f) => { try { if (f) await f(); } catch (e) {} }; // 하나가 안 돼도 나머지는 계속
     const photos = async () => { const l = await list('photo_notify'); if (l && !notifyRunning) { notifyJobs = l; await runPhotoNotify(); } };
-    const late = async () => { const l = ((await list('photo_notify')) || []).filter(j => Date.now() - (j.at || 0) > 20000); if (l.length && !notifyRunning) { notifyJobs = l; await runPhotoNotify(); } };
+    const late = async () => { const l = ((await list('photo_notify')) || []).filter(j => Date.now() - (j.at || 0) > 3000); if (l.length && !notifyRunning) { notifyJobs = l; await runPhotoNotify(); } }; // 막 올라온 것은 실시간 쪽이 잇달아 올린 것과 묶어서 넘김
+    let uBusy = 0;
+    async function urgent(back) { // 디스코드로 넘길 것: 서로 기다리지 않게 한꺼번에. 대시보드를 보고 있으면 접수는 이미 2.5초마다 읽고 있어서 뺌
+      if (uBusy && Date.now() - uBusy < 30000) return; const t = uBusy = Date.now();
+      try { await Promise.all([go(S.chatRelay), go(back ? photos : late), go(() => dashVisible() ? 0 : dashFastPoll(true))]); } finally { if (uBusy === t) uBusy = 0; }
+    }
     async function full() {
       n++;
       if (n % 4 === 1) await go(async () => { const d = await S.db.doc('config/app').get(); if (d.exists && Number((d.data() || {}).minBuild || 0) > APP_BUILD && !S.outdated) { S.outdated = true; tryAutoReload(); } });
       if (S.outdated) return;
       await go(S.chatPoll); if (!S.mcp) return;
-      await go(relayQrSubmissions); await go(() => dashFastPoll(true)); await go(syncConfirmToLog); queueStatusSync();
-      await go(photos); await go(S.chatRelay);
+      await go(relayQrSubmissions); await go(syncConfirmToLog); queueStatusSync();
       if (n % 5 === 0) await go(async () => { const l = await list('photo_backup'); if (l && !backupRunning) { backupJobs = l; runBackup(); } });
     }
-    async function quick() { // 새 글은 5초마다, 사진·접수 확인은 15초마다
-      await go(S.chatRelay); if (k % 3) return;
-      await go(photos);
-      await go(async () => {
-        const c = S.db.collection('dashboard_items'), [a, b, g] = await Promise.all([c.where('confirmedAt', '>', Date.now() - 600000).get(), c.where('logged', '==', false).get(), c.where('gnAt', '>', Date.now() - 600000).get()]);
-        if (!a.docs.some(d => !S.items[d.id] || S.items[d.id].pending) && !b.docs.some(d => d.data().relay) && !g.docs.some(d => !S.items[d.id] || S.items[d.id].gnAt !== d.data().gnAt)) return;
-        await dashFastPoll(true); await relayKioskLogs(); await syncConfirmToLog();
-      });
+    async function check() { // 며칠 전 접수를 지금 확인한 것까지 (위에서는 오늘 접수만 봄)
+      const c = S.db.collection('dashboard_items'), [a, b, g] = await Promise.all([c.where('confirmedAt', '>', Date.now() - 600000).get(), c.where('logged', '==', false).get(), c.where('gnAt', '>', Date.now() - 600000).get()]);
+      if (!a.docs.some(d => !S.items[d.id] || S.items[d.id].pending) && !b.docs.some(d => d.data().relay && Date.now() - (d.data().timestamp || 0) < 6 * 3600 * 1000) && !g.docs.some(d => !S.items[d.id] || S.items[d.id].gnAt !== d.data().gnAt)) return;
+      [a, g].forEach(q => q.docs.forEach(d => { const v = d.data(), it = S.items[d.id]; if (it) S.items[d.id] = { ...it, pending: v.pending, confirmedAt: v.confirmedAt, confirmedBy: v.confirmedBy, gn: v.gn, gnAt: v.gnAt }; })); // 확인 관련 칸만 (사진 목록은 합쳐 둔 것을 그대로 둠)
+      await dashFastPoll(true); await relayKioskLogs(); await syncConfirmToLog();
     }
     async function tick() {
-      guard(); if ((busy && Date.now() - busy < 120000) || mobileMode || kioskOnly || !S.db || !S.itemsLoaded) return; // 2분 넘게 안 끝난 것은 굳은 것으로 봄
-      const back = since && Date.now() - since >= 90000; if (!back && (++f % 4 || !S.mcp || S.outdated)) return;
-      const t = busy = Date.now(); if (back) k++;
-      try {
-        if (!back) { await go(late); await go(S.chatRelay); } // 앞에 보이는 동안은 20초마다, 실시간 신호를 놓쳐 남아 있는 알림이 없는지만 봄
-        else if (k % 8 === 1) await full(); else if (S.mcp && !S.outdated) await quick();
-      } finally { if (busy === t) busy = 0; }
+      guard(); if (mobileMode || kioskOnly || !S.db || !S.itemsLoaded) return;
+      const back = since && Date.now() - since >= 90000; if (S.mcp && !S.outdated) urgent(back);
+      if (!back || (busy && Date.now() - busy < 120000)) return; // 2분 넘게 안 끝난 것은 굳은 것으로 봄
+      const t = busy = Date.now(); k++;
+      try { if (k % 8 === 1) await full(); else if (S.mcp && !S.outdated && k % 3 === 0) await go(check); } finally { if (busy === t) busy = 0; }
     }
     try { const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(1), 5000)'], { type: 'text/javascript' }))); w.onmessage = tick; w.onerror = () => setInterval(tick, 5000); } // 뒤에 있는 탭에서도 시계가 느려지지 않는 방법
     catch (e) { setInterval(tick, 5000); }
