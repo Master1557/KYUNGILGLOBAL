@@ -712,6 +712,8 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
 [data-mexpand] > .mt2 { text-align: right; line-height: 1.32; } .mt2 > b { display: block; font-size: 12px; font-weight: 600; color: rgb(var(--t-slate-600, var(--slate-600))); }
 /* ═══ 휴대폰 수입·수출 현황: CNTR# 아래에 수량 (칸 높이는 그대로, 길면 CNTR# 폭에서 자름 — 화주명 자리를 뺏지 않게) ═══ */
 [data-sexpand] .s-q { display: block; width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 400; line-height: 1.3; letter-spacing: 0; color: rgb(var(--t-slate-600, var(--slate-600))); } [data-sexpand] .s-q b { font-weight: 700; color: var(--ink); }
+/* 펼친 칸: 오른쪽 줄 맨 아래(ITEM / 반납지 밑)에 수량을 크게 */
+.m-card .m-q { grid-column: 2; min-width: 0; } .m-card .m-q b { display: block; font-size: 32px; font-weight: 700; line-height: 1.1; color: var(--ink); overflow-wrap: anywhere; } .m-card .m-q b.l { font-size: 20px; line-height: 1.25; }
 </style>
 
 <!-- Header -->
@@ -3965,6 +3967,7 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
   // 수입·수출 현황(모바일)도 한 줄로 접기 — 누르면 펼침 · 진행중 노랑 / 작업완료(같은 B/L·B/K 포함) 하늘색
   var sOpen;
   function sQty(row) { return String(row[7] == null ? '' : row[7]).replace(/\s+/g, ' ').trim() || '-'; }
+  function sQtyBig(row) { const q = sQty(row); return `<div class="m-q"><span class="text-slate-400 block">수량</span><b${q.length > 6 ? ' class="l"' : ''}>${esc(q)}</b></div>`; } // 펼친 칸에 크게
   function sMini(kind, key, no, title, sub, label, tone, worker, grn, qty) {
     const cls = tone === 'done' ? 'bg-sky-100 border-sky-300' : tone === 'prog' ? 'bg-amber-50 border-amber-300' : 'bg-white border-slate-300';
     const lc = tone === 'done' ? 'text-emerald-700' : tone === 'prog' ? 'text-amber-700' : 'text-slate-500';
@@ -4013,13 +4016,13 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
       return sFold(key) + `<div class="m-card${isDone(o) ? ' card-done' : ''} bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3" data-kind="import" data-tab="${esc(tab)}" data-row="${r}">
         <div class="flex justify-between items-start border-b border-slate-100 pb-2.5 gap-2">
           <div class="flex items-center gap-2 min-w-0"><span class="bg-blue-500${grn.has(r) ? ' no-g' : ''} text-white font-black text-xs px-2.5 py-1 rounded-lg shrink-0">No. ${esc(no)}</span><span class="font-black text-slate-900 text-base tracking-wide break-all">${esc(cntr || 'CNTR 없음')}</span></div>
-          <span class="text-xs font-bold text-slate-500 shrink-0">${esc(spec)} / 수량 ${esc(sQty(row))}</span>
+          <span class="text-xs font-bold text-slate-500 shrink-0">${spec ? '규격 ' + esc(spec) : ''}</span>
         </div>
         <div class="grid grid-cols-2 gap-2 text-xs">
           ${box('화주명', esc(shipper || '-'))}${box('SEAL NO.', esc(row[3] || '-'), 'tnum')}
           ${box('디텐션 / LINE', `${esc(formatDateString(row[11]) || '-')} / ${esc(row[6] || '-')}`)}${box('ITEM / 반납지', `${esc(row[5] || '-')} / ${esc(row[10] || '-')}`)}
+          ${row[15] ? `<p class="text-[12px] text-slate-500 font-bold">담당: ${mgrLink(row[15])}</p>` : ''}${sQtyBig(row)}
         </div>
-        ${row[15] ? `<p class="text-[12px] text-slate-500 font-bold">담당: ${mgrLink(row[15])}</p>` : ''}
         ${mNote(note)}${mIssue(st.siteIssue || '', st.siteIssueBy)}${sel}${mPhotos('sheet', key, ident, st.p1, st.p2, st.p3)}</div>`;
     }).join('');
     $('m-import').innerHTML = cards || emptyCard(rows.length ? '검색 결과가 없습니다.' : '시트에 데이터가 없습니다.');
@@ -4056,11 +4059,12 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
       return sFold(key) + `<div class="m-card${isDone(o) ? ' card-done' : ''} bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3" data-kind="export" data-tab="${esc(tab)}" data-row="${r}">
         <div class="flex justify-between items-start border-b border-slate-100 pb-2.5 gap-2">
           <div class="flex items-center gap-2 min-w-0"><span class="bg-amber-500 text-white font-black text-xs px-2.5 py-1 rounded-lg shrink-0">No. ${esc(no)}</span><span class="font-black text-slate-900 text-base tracking-wide break-all">${esc(cntr || 'CNTR 없음')}</span></div>
-          <span class="text-xs font-bold text-slate-500 shrink-0">${esc(row[1] || '-')} / 수량 ${esc(sQty(row))}</span>
+          <span class="text-xs font-bold text-slate-500 shrink-0">규격 ${esc(row[1] || '-')}</span>
         </div>
         <div class="grid grid-cols-2 gap-2 text-xs">
           ${box('화주명', esc(row[4] || '화주 미정'))}${box('SEAL NO.', esc(row[3] || '-'), 'tnum')}
           ${box('쇼링 / CLS', `${esc(shoring || '-')} / ${esc(formatDateString(row[11]) || '-')}`)}${box('B/K / 담당', `${esc(row[14] || '-')} / ${mgrLink(row[15])}`, 'text-[11px]')}
+          ${sQtyBig(row)}
         </div>
         ${mNote(note)}${mIssue(st.siteIssue || '', st.siteIssueBy)}${shoringHtml}
         <div class="grid grid-cols-2 gap-2">${mStatusSel(sCls, [['NONE', '상태: 선택 안함'], ['TALLY', 'TALLY완료'], ['VANNING', '적입중'], ['DONE', '작업완료']], status)}${mWorkerSel(worker)}</div>
@@ -4087,7 +4091,7 @@ html .no-g.no-g { background: #92d050 !important; color: #17330b !important; }
   }
 
   // ---------- 화면 코드 버전 (고칠 때마다 올림) ----------
-  var APP_BUILD = 50;
+  var APP_BUILD = 51;
   function tryAutoReload() { // 사진 올리는 중·입력 중이 아닐 때만, 10분에 한 번까지
     if (!S.outdated) return;
     if (!window.KG) { clearTimeout(S.tellT); S.tellT = setTimeout(() => { const bar = $('update-bar'); if (bar) bar.hidden = !S.outdated; }, 60000); return; } // 클로드 사이트는 클로드 화면이 몇 초 안에 직접 바꿔 끼움. 1분 뒤에도 그대로일 때만 안내
